@@ -92,8 +92,8 @@ struct LassoOverlay: View {
                     let rect = screenRect(for: canvasRect)
                     let isDragging = dragOffset != .zero
 
-                    if isDragging, let dragPreview {
-                        Image(uiImage: dragPreview)
+                    if isDragging, let dragPreview, let bitmap = dragPreview.cgImage {
+                        Image(decorative: bitmap, scale: dragPreview.scale)
                             .resizable()
                             .frame(width: rect.width, height: rect.height)
                             .opacity(0.85)

@@ -84,7 +84,9 @@ enum ExportHelper {
         let rect = region ?? CGRect(origin: .zero, size: size ?? canvasSize(layers: layers, drawings: drawings, textNotes: textNotes, mediaItems: mediaItems))
         let format = UIGraphicsImageRendererFormat()
         // Keep very large exports within memory.
-        format.scale = min(scale, sqrt(60_000_000 / max(1, rect.width * rect.height)))
+        format.preferredRange = .standard
+        format.scale = min(scale, sqrt(4_000_000 / max(1, rect.width * rect.height)),
+                           4096 / max(1, rect.width, rect.height))
         let renderer = UIGraphicsImageRenderer(size: rect.size, format: format)
         let imageScale = format.scale
 

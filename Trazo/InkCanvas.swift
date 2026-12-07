@@ -319,7 +319,7 @@ final class CanvasContainerView: UIView {
     private let symmetryGuideView = SymmetryGuideView()
 
     private var layerImageViews: [UUID: UIImageView] = [:]
-    private var lastLayerSnapshots: [UUID: (strokeCount: Int, bounds: CGRect)] = [:]
+    private var lastLayerSnapshots: [UUID: (strokeCount: Int, bounds: CGRect, scale: CGFloat)] = [:]
     private var paper: Paper = .white
     private var paperSettings: PaperSettings = .default
 
@@ -407,7 +407,9 @@ final class CanvasContainerView: UIView {
     func syncLayers(_ layers: [CanvasLayer], drawings: [UUID: PKDrawing], activeLayerID: UUID) {
         let activeIndex = layers.firstIndex(where: { $0.id == activeLayerID }) ?? 0
 
-        let validIDs = Set(layers.map(\.id))
+        let visibleLayers = layers.filter { $0.isVisible && $0.opacity > 0 && $0.id != activeLayerID }
+        let validIDs = Set(visibleLayers.map(\.id))
+        let pixelBudget = 3_000_000 / CGFloat(max(1, visibleLayers.count))
         for (id, view) in layerImageViews where !validIDs.contains(id) || id == activeLayerID {
             view.removeFromSuperview()
             layerImageViews[id] = nil
@@ -417,7 +419,7 @@ final class CanvasContainerView: UIView {
         belowLayersContainer.subviews.forEach { $0.removeFromSuperview() }
         aboveLayersContainer.subviews.forEach { $0.removeFromSuperview() }
 
-        for (index, layer) in layers.enumerated().reversed() where layer.id != activeLayerID {
+        for (index, layer) in layers.enumerated().reversed() where validIDs.contains(layer.id) {
             let imageView = layerImageViews[layer.id] ?? {
                 let iv = UIImageView()
                 iv.contentMode = .scaleToFill
@@ -432,20 +434,26 @@ final class CanvasContainerView: UIView {
             let drawing = drawings[layer.id] ?? PKDrawing()
             let strokeCount = drawing.strokes.count
             let drawingBounds = drawing.bounds
+            let rect = drawingBounds.insetBy(dx: -4, dy: -4).integral
+            let scale: CGFloat
+            if !rect.isEmpty && !rect.isNull && rect.width.isFinite && rect.height.isFinite {
+                scale = min(window?.screen.scale ?? traitCollection.displayScale,
+                            sqrt(pixelBudget / max(1, rect.width * rect.height)),
+                            2048 / max(rect.width, rect.height))
+            } else {
+                scale = 0
+            }
+
             let prev = lastLayerSnapshots[layer.id]
-            if prev?.strokeCount != strokeCount || prev?.bounds != drawingBounds || imageView.image == nil {
-                if drawing.strokes.isEmpty || drawingBounds.isEmpty || !drawingBounds.width.isFinite {
-                    imageView.image = nil
-                    imageView.frame = .zero
-                } else {
-                    // Snapshot only the ink, not the whole (possibly huge) canvas, and cap its pixels.
-                    let rect = drawingBounds.insetBy(dx: -4, dy: -4).integral
-                    let maxPixels: CGFloat = 24_000_000
-                    let scale = min(UIScreen.main.scale, sqrt(maxPixels / max(1, rect.width * rect.height)))
+            if prev?.strokeCount != strokeCount || prev?.bounds != drawingBounds || prev?.scale != scale {
+                if strokeCount > 0, scale > 0 {
                     imageView.image = drawing.image(from: rect, scale: scale)
                     imageView.frame = rect
+                } else {
+                    imageView.image = nil
+                    imageView.frame = .zero
                 }
-                lastLayerSnapshots[layer.id] = (strokeCount, drawingBounds)
+                lastLayerSnapshots[layer.id] = (strokeCount, drawingBounds, scale)
             }
 
             if index > activeIndex {

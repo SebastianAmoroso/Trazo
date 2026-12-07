@@ -23,6 +23,7 @@
 		653989FEE6E46494BC22B19D /* ColorPalettePopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2FF8AE800AADDED9EF47D60 /* ColorPalettePopover.swift */; };
 		697058FC61B4F479D9F37CC7 /* LayersPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93B8F773C479E641F26B3F7D /* LayersPanel.swift */; };
 		699480871B941D75DC3BF7C7 /* TrazoGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01BFE53610B2BE58C8279D72 /* TrazoGlass.swift */; };
+		6BBB0AAB5F0B4D65571819F4 /* NotebookPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED8E9795CD13A6637FBCA2B8 /* NotebookPersistenceTests.swift */; };
 		703FC0A467F52C3ABDA10A8D /* PaperTemplate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B73B6357A7C2DA0D74264DE7 /* PaperTemplate.swift */; };
 		76EF8B90809D6D1D5FC6D3F5 /* PageBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8093AF2A9B49E282E9546AE4 /* PageBarView.swift */; };
 		8857E72AB71BA2B02C2DDEFB /* CanvasSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2195C3385E425841AABC69CE /* CanvasSettingsView.swift */; };
@@ -88,6 +89,7 @@
 		B73B6357A7C2DA0D74264DE7 /* PaperTemplate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperTemplate.swift; sourceTree = "<group>"; };
 		E2FF8AE800AADDED9EF47D60 /* ColorPalettePopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPalettePopover.swift; sourceTree = "<group>"; };
 		ECA82DB7BE39FD414C392134 /* FloatingLibraryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingLibraryPanel.swift; sourceTree = "<group>"; };
+		ED8E9795CD13A6637FBCA2B8 /* NotebookPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookPersistenceTests.swift; sourceTree = "<group>"; };
 		F620D79DB011EFFF08A4D0F6 /* NotebookTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookTests.swift; sourceTree = "<group>"; };
 		FCB28B7237638778096D3B43 /* MediaOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaOverlay.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -141,6 +143,7 @@
 		EC6FF2841CA4B1AADC3DBAD7 /* TrazoTests */ = {
 			isa = PBXGroup;
 			children = (
+				ED8E9795CD13A6637FBCA2B8 /* NotebookPersistenceTests.swift */,
 				AE6F97E49AC4C8E3417CBB1B /* TrazoUnitTests.swift */,
 			);
 			path = TrazoTests;
@@ -275,6 +278,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6BBB0AAB5F0B4D65571819F4 /* NotebookPersistenceTests.swift in Sources */,
 				3B18A74CD68DA27E6655829D /* TrazoUnitTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -342,7 +346,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				DEVELOPMENT_TEAM = J74L64HS2N;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Trazo;
@@ -353,7 +357,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.5.3;
+				MARKETING_VERSION = 0.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.trazo.escritura;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = YES;
@@ -505,6 +509,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=macosx*]" = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -541,7 +546,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				DEVELOPMENT_TEAM = J74L64HS2N;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Trazo;
@@ -552,7 +557,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.5.3;
+				MARKETING_VERSION = 0.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.trazo.escritura;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = YES;
@@ -567,6 +572,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=macosx*]" = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

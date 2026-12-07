@@ -95,9 +95,6 @@ final class NotebookTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        let library = app.buttons["Cuadernos"]
-        XCTAssertTrue(library.waitForExistence(timeout: 10))
-        library.tap()
         let create = app.buttons["Nuevo cuaderno"]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         create.tap()

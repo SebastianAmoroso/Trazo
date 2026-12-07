@@ -11,15 +11,14 @@ struct NotebookThumbnail: View {
         Group {
             if let coverHex = notebook.coverColorHex, let coverColor = UIColor(hex: coverHex) {
                 coverPreview(color: Color(uiColor: coverColor))
-            } else {
-                PaperPatternPreview(paper: notebook.paper ?? .white, pattern: (notebook.paperSettings ?? .default).pattern)
-                    .overlay {
-                        if let ink {
-                            Image(uiImage: ink)
-                                .resizable()
-                                .scaledToFit()
-                        }
+                    .overlay(alignment: .topTrailing) {
+                        paperAndInk
+                            .frame(width: 28, height: 34)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .padding(4)
                     }
+            } else {
+                paperAndInk
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
@@ -29,16 +28,21 @@ struct NotebookThumbnail: View {
         }
         .shadow(color: .black.opacity(0.08), radius: 5, y: 2)
         .accessibilityHidden(true)
-        .task(id: "\(notebook.id)-\(notebook.coverColorHex ?? "")") {
-            guard notebook.coverColorHex == nil else {
-                ink = nil
-                return
-            }
+        .task(id: notebook.id) {
             let preview = await store.inkThumbnail(for: notebook.id)
-            if !Task.isCancelled {
-                ink = preview
-            }
+            if !Task.isCancelled { ink = preview }
         }
+    }
+
+    private var paperAndInk: some View {
+        PaperPatternPreview(paper: notebook.paper ?? .white, pattern: (notebook.paperSettings ?? .default).pattern)
+            .overlay {
+                if let bitmap = ink?.cgImage {
+                    Image(decorative: bitmap, scale: ink?.scale ?? 1)
+                        .resizable()
+                        .scaledToFit()
+                }
+            }
     }
 
     private func coverPreview(color: Color) -> some View {
@@ -84,8 +88,8 @@ struct PageThumbnailView: View {
     var body: some View {
         PaperPatternPreview(paper: paper, pattern: pattern)
             .overlay {
-                if let ink {
-                    Image(uiImage: ink)
+                if let bitmap = ink?.cgImage {
+                    Image(decorative: bitmap, scale: ink?.scale ?? 1)
                         .resizable()
                         .scaledToFit()
                 }
@@ -182,6 +186,7 @@ private actor NotebookThumbnailRenderer {
 
             let format = UIGraphicsImageRendererFormat()
             format.scale = 2
+            format.preferredRange = .standard
             format.opaque = false
             let bitmap = UIGraphicsImageRenderer(size: size, format: format)
             let destination = CGRect(origin: .zero, size: size)

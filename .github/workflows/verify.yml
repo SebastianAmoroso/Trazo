@@ -1,0 +1,25 @@
+name: Verificar Trazo
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Compilar para iOS
+        run: |
+          xcodebuild -project Trazo.xcodeproj -scheme Trazo -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/trazo-ios" \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Probar en Mac Catalyst
+        run: |
+          xcodebuild -project Trazo.xcodeproj -scheme TrazoUnit \
+            -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath "$RUNNER_TEMP/trazo-unit" \
+            -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM='' test

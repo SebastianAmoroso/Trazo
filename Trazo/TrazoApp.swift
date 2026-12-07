@@ -18,6 +18,7 @@ struct TrazoApp: App {
 private struct LibraryView: View {
     @ObservedObject var store: NotebookStore
     @State private var navigationPath: [UUID] = []
+    @State private var showingNotebookSwitcher = false
     @State private var searchText = ""
     @State private var selectedFolder: String? = nil
     @State private var notebookPendingDeletion: Notebook?
@@ -89,6 +90,11 @@ private struct LibraryView: View {
                     if let notebook = store.notebooks.first(where: { $0.id == notebookID }) {
                         NotebookView(notebook: notebook, store: store)
                             .id(notebook.id)
+                            .toolbar {
+                                ToolbarItem(placement: .navigationBarLeading) {
+                                    notebookSwitcher
+                                }
+                            }
                     } else {
                         NotebookPlaceholder(title: "Cuaderno no encontrado", icon: "doc.questionmark")
                             .background { TrazoGlassBackdrop() }
@@ -224,7 +230,41 @@ private struct LibraryView: View {
         }
     }
 
+    private var notebookSwitcher: some View {
+        Button { showingNotebookSwitcher.toggle() } label: {
+            Label("Cuadernos", systemImage: "books.vertical").trazoToolbarIcon()
+        }
+        .popover(isPresented: $showingNotebookSwitcher, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            FloatingLibraryPanel(
+                canCreate: store.libraryError == nil,
+                onCreate: addNotebook,
+                onClose: { showingNotebookSwitcher = false }
+            ) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(store.notebooks) { notebook in
+                            Button { openNotebook(notebook) } label: {
+                                HStack(spacing: 10) {
+                                    NotebookThumbnail(notebook: notebook, store: store, cornerRadius: 6)
+                                        .frame(width: 42, height: 50)
+                                    Text(notebook.title).lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(height: min(295, CGFloat(max(1, store.notebooks.count)) * 64))
+            }
+            .trazoAnchoredPopover()
+        }
+    }
+
     private func openNotebook(_ notebook: Notebook) {
+        showingNotebookSwitcher = false
         navigationPath = [notebook.id]
     }
 
@@ -1009,13 +1049,13 @@ private struct NotebookView: View {
             }
 
             Button {
-                let pdfData = ExportHelper.renderPDF(
-                    pages: exportPages(),
-                    paper: currentPaper,
-                    settings: currentSettings,
-                    loadMedia: store.loadMediaImage
-                )
                 do {
+                    let pdfData = ExportHelper.renderPDF(
+                        pages: try exportPages(),
+                        paper: currentPaper,
+                        settings: currentSettings,
+                        loadMedia: store.loadMediaImage
+                    )
                     shareItems = [try ExportHelper.writePDF(pdfData, title: notebook.title)]
                 } catch {
                     exportError = "No se pudo crear el PDF. \(error.localizedDescription)"
@@ -1097,8 +1137,13 @@ private struct NotebookView: View {
 
     private func loadDrawing() {
         pages = store.pages(for: notebook.id)
+        guard let firstPage = pages.first else {
+            isLoaded = false
+            loadingError = store.saveError ?? store.libraryError ?? "No se pudo cargar el cuaderno."
+            return
+        }
         let targetPageID = notebook.activePageID.flatMap { id in pages.contains(where: { $0.id == id }) ? id : nil }
-            ?? pages.first?.id ?? UUID()
+            ?? firstPage.id
         switchToPage(targetPageID)
     }
 
@@ -1186,7 +1231,7 @@ private struct NotebookView: View {
     }
 
     /// In page mode the PDF has every page of the notebook; otherwise only the page on screen.
-    private func exportPages() -> [ExportHelper.PageContent] {
+    private func exportPages() throws -> [ExportHelper.PageContent] {
         let current = ExportHelper.PageContent(
             layers: layers,
             drawings: drawings,
@@ -1195,9 +1240,9 @@ private struct NotebookView: View {
             region: currentExportRect
         )
         guard canvasMode == .pages, pages.count > 1 else { return [current] }
-        return pages.compactMap { page in
+        return try pages.map { page in
             if page.id == activePageID { return current }
-            guard let state = try? store.pageLayerState(for: notebook.id, pageID: page.id) else { return nil }
+            let state = try store.pageLayerState(for: notebook.id, pageID: page.id)
             let origin = page.contentOrigin ?? .zero
             return ExportHelper.PageContent(
                 layers: state.layers,

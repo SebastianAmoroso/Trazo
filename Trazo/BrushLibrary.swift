@@ -298,8 +298,8 @@ private struct BrushStrokePreview: View {
             )
             ZStack {
                 Color(uiColor: paper.color)
-                if let image {
-                    Image(uiImage: image)
+                if let image, let bitmap = image.cgImage {
+                    Image(decorative: bitmap, scale: image.scale)
                         .resizable()
                         .scaledToFill()
                 }

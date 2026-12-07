@@ -46,13 +46,7 @@ final class TrazoUnitTests: XCTestCase {
     }
 
     func testStrokeStabilizerPreservesEndpoints() {
-        let pts = [
-            CGPoint(x: 0, y: 0),
-            CGPoint(x: 20, y: 15),
-            CGPoint(x: 40, y: -12),
-            CGPoint(x: 60, y: 10),
-            CGPoint(x: 80, y: 0)
-        ]
+        let pts = (0..<22).map { CGPoint(x: $0 * 4, y: ($0 % 2 == 0) ? 3 : -3) }
         let stroke = makeStroke(points: pts)
         let stabilized = StrokeStabilizer.stabilize(stroke, amount: 0.75)
         XCTAssertNotNil(stabilized)

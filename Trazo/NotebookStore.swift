@@ -197,6 +197,7 @@ struct Notebook: Identifiable, Codable {
     /// Continuous sheet, fixed-size pages or infinite canvas. `nil` means `.sheet`.
     var canvasMode: CanvasLayoutMode?
     var coverColorHex: String?
+    var legacyInkLayerID: UUID?
 }
 
 extension Notebook {
@@ -216,6 +217,7 @@ extension Notebook {
         tags = try? values.decode([String].self, forKey: .tags)
         canvasMode = try? values.decode(CanvasLayoutMode.self, forKey: .canvasMode)
         coverColorHex = try? values.decode(String.self, forKey: .coverColorHex)
+        legacyInkLayerID = try? values.decode(UUID.self, forKey: .legacyInkLayerID)
     }
 }
 
@@ -297,51 +299,46 @@ final class NotebookStore: ObservableObject {
     }
 
     func duplicateNotebook(_ id: UUID) -> Notebook? {
-        guard let original = notebooks.first(where: { $0.id == id }) else { return nil }
+        guard !pages(for: id).isEmpty,
+              let original = notebooks.first(where: { $0.id == id }),
+              let sourcePages = original.pages else { return nil }
         let copyID = UUID()
-        let copy = Notebook(
-            id: copyID,
-            title: "\(original.title) (copia)",
-            paper: original.paper,
-            paperSettings: original.paperSettings,
-            updatedAt: Date(),
-            isPinned: false,
-            textNotes: original.textNotes,
-            canvasMode: original.canvasMode
-        )
-        if let state = try? layerState(for: id) {
-            var newLayers: [CanvasLayer] = []
-            var newDrawings: [UUID: PKDrawing] = [:]
-            for layer in state.layers {
-                let newLayerID = UUID()
-                newLayers.append(CanvasLayer(id: newLayerID, name: layer.name, isVisible: layer.isVisible, opacity: layer.opacity))
-                if let drawing = state.drawings[layer.id] {
-                    newDrawings[newLayerID] = drawing
-                }
-            }
-            pendingLayerMetadata[copyID] = newLayers
-            pendingDrawings[copyID] = newDrawings
-            flushDrawings()
+        do {
+            let copies = try sourcePages.map { try copyPage($0, from: id, to: copyID) }
+            let activeIndex = sourcePages.firstIndex { $0.id == original.activePageID } ?? 0
+            let copy = Notebook(
+                id: copyID,
+                title: "\(original.title) (copia)",
+                paper: original.paper,
+                paperSettings: original.paperSettings,
+                updatedAt: Date(),
+                isPinned: false,
+                pages: copies,
+                activePageID: copies[activeIndex].id,
+                folder: original.folder,
+                tags: original.tags,
+                canvasMode: original.canvasMode,
+                coverColorHex: original.coverColorHex
+            )
+            if commitLibrary([copy] + notebooks) { return copy }
+        } catch {
+            saveError = "No se pudo duplicar el cuaderno. \(error.localizedDescription)"
         }
-        return commitLibrary([copy] + notebooks) ? copy : nil
+        removeOrphanLayerFiles(notebookID: copyID, keeping: [])
+        return nil
     }
 
     func deleteNotebook(_ id: UUID) {
+        guard notebooks.contains(where: { $0.id == id }),
+              commitLibrary(notebooks.filter { $0.id != id }) else { return }
         thumbnails.invalidate(id)
         pendingDrawings[id] = nil
         pendingLayerMetadata[id] = nil
         pendingTouches[id] = nil
+        removeOrphanLayerFiles(notebookID: id, keeping: [])
         let fm = FileManager.default
-        if let layersData = try? Data(contentsOf: layersMetaURL(id)),
-           let layers = try? JSONDecoder().decode([CanvasLayer].self, from: layersData) {
-            for layer in layers {
-                try? fm.removeItem(at: layerDrawingURL(notebookID: id, layerID: layer.id))
-            }
-        }
         try? fm.removeItem(at: layersMetaURL(id))
         try? fm.removeItem(at: legacyDrawingURL(id))
-        let updated = notebooks.filter { $0.id != id }
-        commitLibrary(updated)
     }
 
     func togglePin(_ id: UUID) {
@@ -366,6 +363,10 @@ final class NotebookStore: ObservableObject {
               notebooks[index].paper != paper else { return }
         let oldPaper = notebooks[index].paper ?? .white
         var updated = notebooks
+        if oldPaper.isDark != paper.isDark {
+            guard ensurePagesInitialized(in: &updated[index], notebookID: id) else { return }
+        }
+        var adaptedDrawings = pendingDrawings[id] ?? [:]
         updated[index].paper = paper
         updated[index].updatedAt = Date()
 
@@ -394,32 +395,27 @@ final class NotebookStore: ObservableObject {
                         return copy
                     }
                     for layer in pages[pIdx].layers {
-                        let current = pendingDrawings[id]?[layer.id]
-                            ?? (try? loadDrawing(at: layerDrawingURL(notebookID: id, layerID: layer.id)))
-                        if let current {
-                            let adapted = Paper.adaptDrawing(current, from: oldPaper, to: paper)
-                            var map = pendingDrawings[id] ?? [:]
-                            map[layer.id] = adapted
-                            pendingDrawings[id] = map
+                        do {
+                            let current = try adaptedDrawings[layer.id]
+                                ?? loadDrawing(at: pageInkURL(notebook: updated[index], layerID: layer.id))
+                            adaptedDrawings[layer.id] = Paper.adaptDrawing(current, from: oldPaper, to: paper)
+                        } catch {
+                            saveError = "No se pudo ajustar la tinta al papel. \(error.localizedDescription)"
+                            return
                         }
                     }
                 }
                 updated[index].pages = pages
-            } else if let state = try? layerState(for: id) {
-                for layer in state.layers {
-                    if let current = state.drawings[layer.id] {
-                        let adapted = Paper.adaptDrawing(current, from: oldPaper, to: paper)
-                        var map = pendingDrawings[id] ?? [:]
-                        map[layer.id] = adapted
-                        pendingDrawings[id] = map
-                    }
-                }
             }
-            thumbnails.invalidate(id)
-            scheduleSave()
         }
 
-        commitLibrary(updated)
+        guard commitLibrary(updated) else { return }
+        if oldPaper.isDark != paper.isDark {
+            pendingDrawings[id] = adaptedDrawings
+            thumbnails.invalidate(id)
+            for page in updated[index].pages ?? [] { thumbnails.invalidate(page.id) }
+            scheduleSave()
+        }
     }
 
     func setPaperSettings(_ settings: PaperSettings, for id: UUID) {
@@ -454,7 +450,7 @@ final class NotebookStore: ObservableObject {
             pages[pIndex].studyTapes = tapes
             updated[index].pages = pages
         } else {
-            ensurePagesInitialized(in: &updated[index], notebookID: id)
+            guard ensurePagesInitialized(in: &updated[index], notebookID: id) else { return }
             if var pages = updated[index].pages, !pages.isEmpty {
                 pages[0].studyTapes = tapes
                 updated[index].pages = pages
@@ -501,7 +497,7 @@ final class NotebookStore: ObservableObject {
     func setMediaItems(_ items: [CanvasMediaItem], for id: UUID, pageID: UUID? = nil) {
         guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return }
         var updated = notebooks
-        ensurePagesInitialized(in: &updated[index], notebookID: id)
+        guard ensurePagesInitialized(in: &updated[index], notebookID: id) else { return }
         if let pageID, var pages = updated[index].pages, let pIndex = pages.firstIndex(where: { $0.id == pageID }) {
             pages[pIndex].mediaItems = items
             updated[index].pages = pages
@@ -535,34 +531,49 @@ final class NotebookStore: ObservableObject {
     // MARK: - Multi-page Support
 
     func pages(for id: UUID) -> [NotebookPage] {
-        guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return [NotebookPage()] }
+        guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return [] }
         if let existing = notebooks[index].pages, !existing.isEmpty {
+            if notebooks[index].legacyInkLayerID == nil, let layerID = existing.first?.layers.first?.id,
+               FileManager.default.fileExists(atPath: legacyDrawingURL(id).path) {
+                var updated = notebooks
+                updated[index].legacyInkLayerID = layerID
+                commitLibrary(updated)
+            }
             return existing
         }
         var updated = notebooks
-        ensurePagesInitialized(in: &updated[index], notebookID: id)
-        commitLibrary(updated)
-        return updated[index].pages ?? [NotebookPage()]
+        guard ensurePagesInitialized(in: &updated[index], notebookID: id),
+              commitLibrary(updated) else { return [] }
+        return updated[index].pages ?? []
     }
 
-    private func ensurePagesInitialized(in notebook: inout Notebook, notebookID: UUID) {
-        guard notebook.pages == nil || notebook.pages?.isEmpty == true else { return }
-        let legacyState = (try? layerState(for: notebookID)) ?? NotebookLayerState(layers: [CanvasLayer()], drawings: [:], activeLayerID: UUID())
-        let firstPage = NotebookPage(
-            id: UUID(),
-            layers: legacyState.layers,
-            activeLayerID: legacyState.activeLayerID,
-            textNotes: notebook.textNotes ?? [],
-            mediaItems: []
-        )
-        notebook.pages = [firstPage]
-        notebook.activePageID = firstPage.id
+    private func ensurePagesInitialized(in notebook: inout Notebook, notebookID: UUID) -> Bool {
+        if let pages = notebook.pages, !pages.isEmpty { return true }
+        do {
+            let legacyState = try layerState(for: notebookID)
+            // The index may refer to the new layer files only after all ink has been written.
+            for (layerID, drawing) in legacyState.drawings where !drawing.strokes.isEmpty {
+                try writeDrawing(drawing, notebookID: notebookID, layerID: layerID)
+            }
+            let firstPage = NotebookPage(
+                layers: legacyState.layers,
+                activeLayerID: legacyState.activeLayerID,
+                textNotes: notebook.textNotes ?? []
+            )
+            notebook.pages = [firstPage]
+            notebook.activePageID = firstPage.id
+            notebook.legacyInkLayerID = firstPage.layers.first?.id
+            return true
+        } catch {
+            saveError = "No se pudo migrar la tinta. \(error.localizedDescription)"
+            return false
+        }
     }
 
     func addPage(for id: UUID) -> NotebookPage? {
         guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return nil }
         var updated = notebooks
-        ensurePagesInitialized(in: &updated[index], notebookID: id)
+        guard ensurePagesInitialized(in: &updated[index], notebookID: id) else { return nil }
         let newPage = NotebookPage()
         updated[index].pages?.append(newPage)
         updated[index].activePageID = newPage.id
@@ -571,66 +582,82 @@ final class NotebookStore: ObservableObject {
     }
 
     func duplicatePage(_ pageID: UUID, for id: UUID) -> NotebookPage? {
-        guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return nil }
-        var updated = notebooks
-        ensurePagesInitialized(in: &updated[index], notebookID: id)
-        guard var pages = updated[index].pages, let pIndex = pages.firstIndex(where: { $0.id == pageID }) else { return nil }
-        let source = pages[pIndex]
-        var newLayers: [CanvasLayer] = []
-        var drawingMap = pendingDrawings[id] ?? [:]
-        for layer in source.layers {
-            let newLayerID = UUID()
-            newLayers.append(CanvasLayer(
-                id: newLayerID,
-                name: layer.name,
-                isVisible: layer.isVisible,
-                opacity: layer.opacity,
-                blendMode: layer.blendMode,
-                isLocked: layer.isLocked
-            ))
-            if let drawing = drawingMap[layer.id] ?? (try? loadDrawing(at: layerDrawingURL(notebookID: id, layerID: layer.id))) {
-                drawingMap[newLayerID] = drawing
+        guard !pages(for: id).isEmpty,
+              let index = notebooks.firstIndex(where: { $0.id == id }),
+              var pages = notebooks[index].pages,
+              let pageIndex = pages.firstIndex(where: { $0.id == pageID }) else { return nil }
+        do {
+            let copy = try copyPage(pages[pageIndex], from: id, to: id)
+            pages.insert(copy, at: pageIndex + 1)
+            var updated = notebooks
+            updated[index].pages = pages
+            updated[index].activePageID = copy.id
+            updated[index].updatedAt = Date()
+            if commitLibrary(updated) { return copy }
+            for layer in copy.layers {
+                try? FileManager.default.removeItem(at: layerDrawingURL(notebookID: id, layerID: layer.id))
             }
+        } catch {
+            saveError = "No se pudo duplicar la página. \(error.localizedDescription)"
         }
-        pendingDrawings[id] = drawingMap
-        let copy = NotebookPage(
-            id: UUID(),
-            layers: newLayers,
-            activeLayerID: newLayers.first?.id,
-            textNotes: source.textNotes,
-            mediaItems: source.mediaItems
-        )
-        pages.insert(copy, at: pIndex + 1)
-        updated[index].pages = pages
-        updated[index].activePageID = copy.id
-        updated[index].updatedAt = Date()
-        scheduleSave()
-        return commitLibrary(updated) ? copy : nil
+        return nil
+    }
+
+    private func copyPage(_ page: NotebookPage, from sourceID: UUID, to destinationID: UUID) throws -> NotebookPage {
+        let state = try pageLayerState(for: sourceID, pageID: page.id)
+        var layers: [CanvasLayer] = []
+        var activeLayerID: UUID?
+        do {
+            for layer in state.layers {
+                let copy = CanvasLayer(name: layer.name, isVisible: layer.isVisible, opacity: layer.opacity,
+                                       blendMode: layer.blendMode, isLocked: layer.isLocked)
+                layers.append(copy)
+                if layer.id == state.activeLayerID { activeLayerID = copy.id }
+                if let drawing = state.drawings[layer.id], !drawing.strokes.isEmpty {
+                    try writeDrawing(drawing, notebookID: destinationID, layerID: copy.id)
+                }
+            }
+        } catch {
+            for layer in layers {
+                try? FileManager.default.removeItem(at: layerDrawingURL(notebookID: destinationID, layerID: layer.id))
+            }
+            throw error
+        }
+        var copy = NotebookPage(layers: layers, activeLayerID: activeLayerID,
+                                textNotes: page.textNotes, mediaItems: page.mediaItems,
+                                isBookmarked: page.isBookmarked, studyTapes: page.studyTapes)
+        copy.contentOrigin = page.contentOrigin
+        return copy
     }
 
     func deletePage(_ pageID: UUID, for id: UUID) {
         guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return }
         var updated = notebooks
-        ensurePagesInitialized(in: &updated[index], notebookID: id)
+        guard ensurePagesInitialized(in: &updated[index], notebookID: id) else { return }
         guard var pages = updated[index].pages, pages.count > 1,
               let pIndex = pages.firstIndex(where: { $0.id == pageID }) else { return }
-        let removed = pages.remove(at: pIndex)
-        for layer in removed.layers {
-            pendingDrawings[id]?[layer.id] = nil
-            try? FileManager.default.removeItem(at: layerDrawingURL(notebookID: id, layerID: layer.id))
+        if updated[index].legacyInkLayerID == nil {
+            updated[index].legacyInkLayerID = pages.first?.layers.first?.id
         }
+        let removed = pages.remove(at: pIndex)
         updated[index].pages = pages
         if updated[index].activePageID == pageID {
             updated[index].activePageID = pages[min(pIndex, pages.count - 1)].id
         }
         updated[index].updatedAt = Date()
-        commitLibrary(updated)
+        guard commitLibrary(updated) else { return }
+        thumbnails.invalidate(id)
+        thumbnails.invalidate(pageID)
+        for layer in removed.layers {
+            pendingDrawings[id]?[layer.id] = nil
+            try? FileManager.default.removeItem(at: layerDrawingURL(notebookID: id, layerID: layer.id))
+        }
     }
 
     func togglePageBookmark(_ pageID: UUID, for id: UUID) {
         guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return }
         var updated = notebooks
-        ensurePagesInitialized(in: &updated[index], notebookID: id)
+        guard ensurePagesInitialized(in: &updated[index], notebookID: id) else { return }
         guard var pages = updated[index].pages,
               let pIndex = pages.firstIndex(where: { $0.id == pageID }) else { return }
         let current = pages[pIndex].isBookmarked ?? false
@@ -644,7 +671,7 @@ final class NotebookStore: ObservableObject {
         guard direction == -1 || direction == 1,
               let index = notebooks.firstIndex(where: { $0.id == id }) else { return }
         var updated = notebooks
-        ensurePagesInitialized(in: &updated[index], notebookID: id)
+        guard ensurePagesInitialized(in: &updated[index], notebookID: id) else { return }
         guard var pages = updated[index].pages,
               let from = pages.firstIndex(where: { $0.id == pageID }) else { return }
         let to = from + direction
@@ -693,7 +720,7 @@ final class NotebookStore: ObservableObject {
                 if let pending = pendingDrawings[notebookID]?[layer.id] {
                     drawings[layer.id] = pending
                 } else {
-                    drawings[layer.id] = try loadDrawing(at: layerDrawingURL(notebookID: notebookID, layerID: layer.id))
+                    drawings[layer.id] = try loadDrawing(at: pageInkURL(notebook: notebook, layerID: layer.id))
                 }
             }
             let active = (page.activeLayerID.flatMap { id in resolvedLayers.contains(where: { $0.id == id }) ? id : nil })
@@ -750,7 +777,7 @@ final class NotebookStore: ObservableObject {
            let page = notebook.pages?.first(where: { $0.id == pageID }) {
             let layers = page.layers.reversed().filter(\.isVisible).map { layer in
                 let content: ThumbnailLayer.Content = pendingDrawings[notebookID]?[layer.id].map { .drawing($0) }
-                    ?? .file(layerDrawingURL(notebookID: notebookID, layerID: layer.id))
+                    ?? .file(pageInkURL(notebook: notebook, layerID: layer.id))
                 return ThumbnailLayer(content: content, opacity: layer.opacity)
             }
             return await thumbnails.image(for: pageID, layers: layers)
@@ -759,6 +786,9 @@ final class NotebookStore: ObservableObject {
     }
 
     func inkThumbnail(for id: UUID) async -> UIImage? {
+        if let notebook = notebooks.first(where: { $0.id == id }), let first = notebook.pages?.first {
+            return await pageInkThumbnail(for: id, pageID: first.id)
+        }
         let metadata = pendingLayerMetadata[id]
             ?? (try? JSONDecoder().decode([CanvasLayer].self, from: Data(contentsOf: layersMetaURL(id))))
         let layers: [ThumbnailLayer]
@@ -890,10 +920,7 @@ final class NotebookStore: ObservableObject {
             var remaining: [UUID: PKDrawing] = [:]
             for (layerID, drawing) in layerMap {
                 do {
-                    try drawing.dataRepresentation().write(
-                        to: layerDrawingURL(notebookID: notebookID, layerID: layerID),
-                        options: .atomic
-                    )
+                    try writeDrawing(drawing, notebookID: notebookID, layerID: layerID)
                 } catch {
                     remaining[layerID] = drawing
                     lastError = "No se pudo guardar la tinta. \(error.localizedDescription)"
@@ -924,6 +951,20 @@ final class NotebookStore: ObservableObject {
             guard let layerID = UUID(uuidString: String(rawID)), !keep.contains(layerID) else { continue }
             try? fm.removeItem(at: directory.appending(path: name))
         }
+    }
+
+    private func pageInkURL(notebook: Notebook, layerID: UUID) -> URL {
+        let url = layerDrawingURL(notebookID: notebook.id, layerID: layerID)
+        let legacyLayer = notebook.legacyInkLayerID ?? notebook.pages?.first?.layers.first?.id
+        if legacyLayer == layerID, !FileManager.default.fileExists(atPath: url.path) {
+            // Builds that migrated the index before copying ink can still recover the original.
+            return legacyDrawingURL(notebook.id)
+        }
+        return url
+    }
+
+    private func writeDrawing(_ drawing: PKDrawing, notebookID: UUID, layerID: UUID) throws {
+        try drawing.dataRepresentation().write(to: layerDrawingURL(notebookID: notebookID, layerID: layerID), options: .atomic)
     }
 
     private func loadDrawing(at url: URL) throws -> PKDrawing {
