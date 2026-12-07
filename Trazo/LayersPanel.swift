@@ -45,7 +45,30 @@ struct LayersPanel: View {
 
             if let activeIndex = layers.firstIndex(where: { $0.id == activeLayerID }) {
                 Divider()
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Fusión")
+                            .font(.caption.weight(.medium))
+                        Spacer()
+                        Picker("Modo de fusión", selection: Binding(
+                            get: {
+                                guard let idx = layers.firstIndex(where: { $0.id == activeLayerID }) else { return LayerBlendMode.normal }
+                                return layers[idx].blendMode
+                            },
+                            set: { mode in
+                                guard let idx = layers.firstIndex(where: { $0.id == activeLayerID }) else { return }
+                                layers[idx].blendMode = mode
+                                onCommit()
+                            }
+                        )) {
+                            ForEach(LayerBlendMode.allCases) { mode in
+                                Text(mode.rawValue).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .controlSize(.small)
+                    }
+
                     HStack {
                         Text("Opacidad de \(layers[activeIndex].name)")
                             .font(.caption.weight(.medium))
@@ -117,10 +140,17 @@ struct LayersPanel: View {
                 }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(layer.name)
-                    .font(.subheadline.weight(isActive ? .semibold : .regular))
-                    .lineLimit(1)
-                Text("\(Int(layer.opacity * 100))%")
+                HStack(spacing: 4) {
+                    Text(layer.name)
+                        .font(.subheadline.weight(isActive ? .semibold : .regular))
+                        .lineLimit(1)
+                    if layer.isLocked {
+                        Image(systemName: "lock.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text("\(Int(layer.opacity * 100))% · \(layer.blendMode.rawValue)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -149,10 +179,27 @@ struct LayersPanel: View {
                 }
                 Button {
                     if let idx = layers.firstIndex(where: { $0.id == layer.id }) {
+                        layers[idx].isLocked.toggle()
+                        onCommit()
+                    }
+                } label: {
+                    Label(layer.isLocked ? "Desbloquear" : "Bloquear", systemImage: layer.isLocked ? "lock.open" : "lock")
+                }
+                Button {
+                    if let idx = layers.firstIndex(where: { $0.id == layer.id }) {
                         duplicateLayer(at: idx)
                     }
                 } label: {
                     Label("Duplicar", systemImage: "plus.square.on.square")
+                }
+                if index < layers.count - 1 {
+                    Button {
+                        if let idx = layers.firstIndex(where: { $0.id == layer.id }), idx < layers.count - 1 {
+                            mergeDown(at: idx)
+                        }
+                    } label: {
+                        Label("Fusionar hacia abajo", systemImage: "square.stack.3d.down.right")
+                    }
                 }
                 if index > 0 {
                     Button {
@@ -233,6 +280,21 @@ struct LayersPanel: View {
         if activeLayerID == removed.id {
             activeLayerID = layers[min(index, layers.count - 1)].id
         }
+        onCommit()
+    }
+
+    private func mergeDown(at index: Int) {
+        guard index < layers.count - 1 else { return }
+        let upper = layers[index]
+        let lower = layers[index + 1]
+        var merged = drawings[lower.id] ?? PKDrawing()
+        if let upperDrawing = drawings[upper.id] {
+            merged.strokes.append(contentsOf: upperDrawing.strokes)
+        }
+        drawings[lower.id] = merged
+        drawings[upper.id] = nil
+        layers.remove(at: index)
+        activeLayerID = lower.id
         onCommit()
     }
 }

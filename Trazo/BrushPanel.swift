@@ -8,6 +8,14 @@ struct BrushPanel: View {
             if controls.mode == .eraser {
                 eraserPopoverBar
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let hint = modeHint {
+                Text(hint)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .trazoGlass(Capsule())
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             ViewThatFits(in: .horizontal) {
@@ -67,6 +75,18 @@ struct BrushPanel: View {
                     controls.ruler.toggle()
                 }
 
+                toolButton("Cuentagotas", icon: "eyedropper", selected: controls.mode == .eyedropper) {
+                    controls.toggle(.eyedropper)
+                }
+
+                toolButton("Rellenar", icon: "drop.halffull", selected: controls.mode == .fill) {
+                    controls.toggle(.fill)
+                }
+
+                toolButton("Puntero láser", icon: "wand.and.rays", selected: controls.mode == .laser) {
+                    controls.toggle(.laser)
+                }
+
                 Menu {
                     ForEach(ShapeKind.allCases) { kind in
                         Button {
@@ -75,14 +95,27 @@ struct BrushPanel: View {
                             Label(kind.rawValue, systemImage: kind.symbol)
                         }
                     }
+                    Divider()
+                    Toggle("QuickShape automático", isOn: $controls.quickShapeEnabled)
+                    Menu {
+                        ForEach(SymmetryMode.allCases) { sym in
+                            Button {
+                                controls.symmetryMode = sym
+                            } label: {
+                                Label(sym.rawValue, systemImage: controls.symmetryMode == sym ? "checkmark" : sym.symbol)
+                            }
+                        }
+                    } label: {
+                        Label("Simetría: \(controls.symmetryMode.rawValue)", systemImage: controls.symmetryMode.symbol)
+                    }
                 } label: {
-                    Image(systemName: "square.on.circle")
+                    Image(systemName: controls.symmetryMode != .none ? controls.symmetryMode.symbol : "square.on.circle")
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(controls.symmetryMode != .none ? TrazoTheme.accentColor : .primary)
                         .frame(width: 36, height: 36)
                         .contentShape(Circle())
                 }
-                .accessibilityLabel("Formas")
+                .accessibilityLabel("Formas y guías")
             }
 
             dockDivider
@@ -133,6 +166,15 @@ struct BrushPanel: View {
         .padding(.vertical, 8)
         .trazoGlass(Capsule())
         .tint(TrazoTheme.accentColor)
+    }
+
+    private var modeHint: String? {
+        switch controls.mode {
+        case .eyedropper: "Toca el lienzo para tomar un color"
+        case .fill: "Toca dentro de un trazo para rellenar"
+        case .laser: "Puntero láser activo (no deja tinta)"
+        default: nil
+        }
     }
 
     private var dockDivider: some View {

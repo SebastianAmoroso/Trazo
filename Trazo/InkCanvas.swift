@@ -1,6 +1,13 @@
 import SwiftUI
 import PencilKit
 
+/// Asks the canvas to reload the active layer's drawing (after content was moved between
+/// canvas modes) and optionally scroll to a point, given in canvas points.
+struct CanvasReload: Equatable {
+    var token = 0
+    var scrollTo: CGPoint?
+}
+
 struct InkCanvas: UIViewRepresentable {
     let layers: [CanvasLayer]
     let drawings: [UUID: PKDrawing]
@@ -11,9 +18,12 @@ struct InkCanvas: UIViewRepresentable {
     let drawWithFinger: Bool
     let drawingChanged: (UUID, PKDrawing) -> Void
     var viewportChanged: ((CGPoint, CGFloat) -> Void)? = nil
+    var onCanvasTap: ((CGPoint) -> Void)? = nil
+    var layout = CanvasLayout()
+    var reload = CanvasReload()
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(controls: controls, drawingChanged: drawingChanged, viewportChanged: viewportChanged)
+        Coordinator(controls: controls, drawingChanged: drawingChanged, viewportChanged: viewportChanged, onCanvasTap: onCanvasTap)
     }
 
     func makeUIView(context: Context) -> CanvasContainerView {
@@ -33,30 +43,57 @@ struct InkCanvas: UIViewRepresentable {
 
         context.coordinator.container = container
         context.coordinator.activeLayerID = activeLayerID
-        canvas.drawing = drawings[activeLayerID] ?? PKDrawing()
+        let initialDrawing = drawings[activeLayerID] ?? PKDrawing()
+        context.coordinator.lastStrokeCount = initialDrawing.strokes.count
+        canvas.drawing = initialDrawing
+        container.layout = layout
         container.syncPaper(paper, settings: paperSettings)
+        container.syncSymmetry(controls.symmetryMode)
         container.syncLayers(layers, drawings: drawings, activeLayerID: activeLayerID)
         canvas.delegate = context.coordinator
         canvas.onTwoFingerTap = { [weak controls] in controls?.undo() }
         canvas.onThreeFingerTap = { [weak controls] in controls?.redo() }
+        canvas.onSingleTap = { [weak coordinator = context.coordinator] point in
+            coordinator?.onCanvasTap?(point)
+        }
         controls.canvas = canvas
         return container
     }
 
     func updateUIView(_ container: CanvasContainerView, context: Context) {
         let canvas = container.canvas
+        container.layout = layout
         container.syncPaper(paper, settings: paperSettings)
+        container.syncSymmetry(controls.symmetryMode)
 
         let coordinator = context.coordinator
         coordinator.viewportChanged = viewportChanged
+        coordinator.onCanvasTap = onCanvasTap
 
         if coordinator.activeLayerID != activeLayerID {
             coordinator.isSwitchingLayer = true
             coordinator.activeLayerID = activeLayerID
-            canvas.drawing = drawings[activeLayerID] ?? PKDrawing()
+            let nextDrawing = drawings[activeLayerID] ?? PKDrawing()
+            coordinator.lastStrokeCount = nextDrawing.strokes.count
+            canvas.drawing = nextDrawing
             canvas.undoManager?.removeAllActions()
             Task { @MainActor [weak controls] in controls?.refreshHistory() }
             coordinator.isSwitchingLayer = false
+        }
+
+        if coordinator.lastReloadToken != reload.token {
+            coordinator.lastReloadToken = reload.token
+            coordinator.isSwitchingLayer = true
+            let reloaded = drawings[activeLayerID] ?? PKDrawing()
+            coordinator.lastStrokeCount = reloaded.strokes.count
+            canvas.drawing = reloaded
+            canvas.undoManager?.removeAllActions()
+            Task { @MainActor [weak controls] in controls?.refreshHistory() }
+            coordinator.isSwitchingLayer = false
+            if let target = reload.scrollTo {
+                // Wait for the new content size before scrolling.
+                DispatchQueue.main.async { [weak canvas] in canvas?.scroll(toCanvasPoint: target) }
+            }
         }
 
         container.syncLayers(layers, drawings: drawings, activeLayerID: activeLayerID)
@@ -69,9 +106,11 @@ struct InkCanvas: UIViewRepresentable {
 
         let activeLayer = layers.first(where: { $0.id == activeLayerID })
         let activeVisible = activeLayer?.isVisible ?? true
+        let activeLocked = activeLayer?.isLocked ?? false
         let activeOpacity = CGFloat(activeLayer?.opacity ?? 1.0)
         canvas.isHidden = !activeVisible
         canvas.alpha = activeOpacity
+        canvas.allowsSingleTapCapture = (controls.mode == .eyedropper || controls.mode == .fill)
 
         #if targetEnvironment(macCatalyst)
         canvas.drawingPolicy = .anyInput
@@ -84,7 +123,7 @@ struct InkCanvas: UIViewRepresentable {
         canvas.useNativePalette(nil)
         #endif
         if #available(iOS 18.0, *) {
-            canvas.isDrawingEnabled = activeVisible
+            canvas.isDrawingEnabled = activeVisible && !activeLocked && controls.mode != .eyedropper && controls.mode != .fill && controls.mode != .laser
         }
         let currentTool = canvas.tool
         let nextTool = controls.tool
@@ -115,9 +154,12 @@ struct InkCanvas: UIViewRepresentable {
         weak var controls: CanvasControls?
         let drawingChanged: (UUID, PKDrawing) -> Void
         var viewportChanged: ((CGPoint, CGFloat) -> Void)?
+        var onCanvasTap: ((CGPoint) -> Void)?
         var activeLayerID: UUID = UUID()
         var isSwitchingLayer = false
         var lastResetZoomTrigger = 0
+        var lastReloadToken = 0
+        var lastStrokeCount = 0
 
         #if !targetEnvironment(macCatalyst)
         lazy var palette: PKToolPicker = {
@@ -146,16 +188,57 @@ struct InkCanvas: UIViewRepresentable {
         init(
             controls: CanvasControls,
             drawingChanged: @escaping (UUID, PKDrawing) -> Void,
-            viewportChanged: ((CGPoint, CGFloat) -> Void)?
+            viewportChanged: ((CGPoint, CGFloat) -> Void)?,
+            onCanvasTap: ((CGPoint) -> Void)?
         ) {
             self.controls = controls
             self.drawingChanged = drawingChanged
             self.viewportChanged = viewportChanged
+            self.onCanvasTap = onCanvasTap
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             guard !isSwitchingLayer else { return }
-            drawingChanged(activeLayerID, canvasView.drawing)
+            var currentDrawing = canvasView.drawing
+            let newCount = currentDrawing.strokes.count
+
+            if newCount == lastStrokeCount + 1, let lastStroke = currentDrawing.strokes.last {
+                var modified = false
+                var primaryStroke = lastStroke
+
+                // QuickShape auto-snap for large geometric strokes
+                if controls?.quickShapeEnabled == true, controls?.mode == .ink,
+                   lastStroke.renderBounds.width > 55 || lastStroke.renderBounds.height > 55,
+                   let snapped = QuickShapeEngine.snap(lastStroke) {
+                    primaryStroke = snapped
+                    currentDrawing.strokes[newCount - 1] = snapped
+                    modified = true
+                    Task { @MainActor [weak controls] in controls?.showFeedback("QuickShape") }
+                }
+
+                // Symmetry mirroring
+                if let mode = controls?.symmetryMode, mode != .none, controls?.mode == .ink {
+                    let zoom = max(0.5, canvasView.zoomScale)
+                    let pageSize = CGSize(
+                        width: max(840, canvasView.bounds.width / zoom),
+                        height: max(1_200, canvasView.bounds.height / zoom)
+                    )
+                    let mirrors = SymmetryEngine.mirroredStrokes(for: primaryStroke, mode: mode, canvasSize: pageSize)
+                    if !mirrors.isEmpty {
+                        currentDrawing.strokes.append(contentsOf: mirrors)
+                        modified = true
+                    }
+                }
+
+                if modified {
+                    isSwitchingLayer = true
+                    canvasView.drawing = currentDrawing
+                    isSwitchingLayer = false
+                }
+            }
+
+            lastStrokeCount = currentDrawing.strokes.count
+            drawingChanged(activeLayerID, currentDrawing)
             // The undo manager registers some changes after the drawing delegate call.
             Task { @MainActor [weak controls] in controls?.refreshHistory() }
         }
@@ -179,24 +262,36 @@ struct InkCanvas: UIViewRepresentable {
 /// Hosts the paper color, pattern view, and inactive layer containers strictly outside
 /// PKCanvasView so PencilKit's internal subviews are never reordered or duplicated.
 final class CanvasContainerView: UIView {
-    private let paperPatternView = PaperPatternView()
+    private let paperView = CanvasPaperView()
     private let belowLayersContainer = UIView()
     let canvas = WritingSurface()
     private let aboveLayersContainer = UIView()
+    private let symmetryGuideView = SymmetryGuideView()
 
     private var layerImageViews: [UUID: UIImageView] = [:]
     private var lastLayerSnapshots: [UUID: (strokeCount: Int, bounds: CGRect)] = [:]
+    private var paper: Paper = .white
+    private var paperSettings: PaperSettings = .default
+
+    var layout = CanvasLayout() {
+        didSet {
+            guard layout != oldValue else { return }
+            canvas.layout = layout
+            syncPaperViewport()
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = true
-        paperPatternView.isUserInteractionEnabled = false
         belowLayersContainer.isUserInteractionEnabled = false
         aboveLayersContainer.isUserInteractionEnabled = false
-        addSubview(paperPatternView)
+        symmetryGuideView.isUserInteractionEnabled = false
+        addSubview(paperView)
         addSubview(belowLayersContainer)
         addSubview(canvas)
         addSubview(aboveLayersContainer)
+        addSubview(symmetryGuideView)
     }
 
     required init?(coder: NSCoder) {
@@ -212,48 +307,55 @@ final class CanvasContainerView: UIView {
     }
 
     func syncPaper(_ paper: Paper, settings: PaperSettings) {
-        backgroundColor = paper.color
-        paperPatternView.paper = paper
-        paperPatternView.settings = settings
+        backgroundColor = layout.mode == .pages ? CanvasPaperPainter.deskColor(for: paper) : paper.color
+        self.paper = paper
+        paperSettings = settings
+        syncPaperViewport()
+    }
+
+    func syncSymmetry(_ mode: SymmetryMode) {
+        symmetryGuideView.mode = mode
     }
 
     func syncPaperViewport() {
         let zoom = max(0.5, canvas.zoomScale)
-        let pageSize = CGSize(
-            width: max(840, bounds.width / zoom),
-            height: max(1_200, bounds.height / zoom)
-        )
-        let unscaledBounds = CGRect(origin: .zero, size: pageSize)
-        let scaleTransform = CGAffineTransform(scaleX: zoom, y: zoom)
-        let scaledSize = CGSize(width: pageSize.width * zoom, height: pageSize.height * zoom)
-        let centerPoint = CGPoint(
-            x: scaledSize.width / 2 - canvas.contentOffset.x,
-            y: scaledSize.height / 2 - canvas.contentOffset.y
-        )
+        let canvasSize = layout.contentSize(viewport: bounds.size, zoom: zoom)
+        if paperView.frame != bounds {
+            paperView.frame = bounds
+        }
+        paperView.update(paper: paper, settings: paperSettings, layout: layout, canvasSize: canvasSize,
+                         contentOffset: canvas.contentOffset, zoom: zoom)
 
-        for view in [paperPatternView, belowLayersContainer, aboveLayersContainer] {
+        let scaleTransform = CGAffineTransform(scaleX: zoom, y: zoom)
+        // Layer snapshots span the whole canvas; they hold no pixels of their own, so size is free.
+        let layerBounds = CGRect(origin: .zero, size: canvasSize)
+        // The symmetry guides draw their own pixels, so they keep to one screen-sized page.
+        let guideBounds = CGRect(origin: .zero, size: CGSize(
+            width: max(840, bounds.width / zoom), height: max(1_200, bounds.height / zoom)))
+
+        for (view, unscaledBounds) in [(belowLayersContainer, layerBounds), (aboveLayersContainer, layerBounds),
+                                       (symmetryGuideView as UIView, guideBounds)] {
             if view.bounds != unscaledBounds {
                 view.bounds = unscaledBounds
-                if view === paperPatternView {
-                    paperPatternView.setNeedsDisplay()
+                if view === symmetryGuideView {
+                    view.setNeedsDisplay()
                 }
             }
             if view.transform != scaleTransform {
                 view.transform = scaleTransform
             }
-            if view.center != centerPoint {
-                view.center = centerPoint
+            let center = CGPoint(
+                x: unscaledBounds.width * zoom / 2 - canvas.contentOffset.x,
+                y: unscaledBounds.height * zoom / 2 - canvas.contentOffset.y
+            )
+            if view.center != center {
+                view.center = center
             }
         }
     }
 
     func syncLayers(_ layers: [CanvasLayer], drawings: [UUID: PKDrawing], activeLayerID: UUID) {
         let activeIndex = layers.firstIndex(where: { $0.id == activeLayerID }) ?? 0
-        let zoom = max(0.5, canvas.zoomScale)
-        let pageRect = CGRect(
-            origin: .zero,
-            size: CGSize(width: max(840, bounds.width / zoom), height: max(1_200, bounds.height / zoom))
-        )
 
         let validIDs = Set(layers.map(\.id))
         for (id, view) in layerImageViews where !validIDs.contains(id) || id == activeLayerID {
@@ -267,25 +369,31 @@ final class CanvasContainerView: UIView {
 
         for (index, layer) in layers.enumerated().reversed() where layer.id != activeLayerID {
             let imageView = layerImageViews[layer.id] ?? {
-                let iv = UIImageView(frame: pageRect)
-                iv.contentMode = .topLeft
+                let iv = UIImageView()
+                iv.contentMode = .scaleToFill
                 iv.isUserInteractionEnabled = false
                 layerImageViews[layer.id] = iv
                 return iv
             }()
-            imageView.frame = pageRect
             imageView.isHidden = !layer.isVisible
             imageView.alpha = CGFloat(layer.opacity)
+            imageView.layer.compositingFilter = layer.blendMode.caCompositingFilterName
 
             let drawing = drawings[layer.id] ?? PKDrawing()
             let strokeCount = drawing.strokes.count
             let drawingBounds = drawing.bounds
             let prev = lastLayerSnapshots[layer.id]
             if prev?.strokeCount != strokeCount || prev?.bounds != drawingBounds || imageView.image == nil {
-                if drawing.strokes.isEmpty {
+                if drawing.strokes.isEmpty || drawingBounds.isEmpty || !drawingBounds.width.isFinite {
                     imageView.image = nil
+                    imageView.frame = .zero
                 } else {
-                    imageView.image = drawing.image(from: pageRect, scale: UIScreen.main.scale)
+                    // Snapshot only the ink, not the whole (possibly huge) canvas, and cap its pixels.
+                    let rect = drawingBounds.insetBy(dx: -4, dy: -4).integral
+                    let maxPixels: CGFloat = 24_000_000
+                    let scale = min(UIScreen.main.scale, sqrt(maxPixels / max(1, rect.width * rect.height)))
+                    imageView.image = drawing.image(from: rect, scale: scale)
+                    imageView.frame = rect
                 }
                 lastLayerSnapshots[layer.id] = (strokeCount, drawingBounds)
             }
@@ -302,9 +410,14 @@ final class CanvasContainerView: UIView {
 final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
     private var twoFingerTapRecognizer: UITapGestureRecognizer?
     private var threeFingerTapRecognizer: UITapGestureRecognizer?
+    private var singleTapRecognizer: UITapGestureRecognizer?
 
     var onTwoFingerTap: (() -> Void)?
     var onThreeFingerTap: (() -> Void)?
+    var onSingleTap: ((CGPoint) -> Void)?
+    var allowsSingleTapCapture = false {
+        didSet { singleTapRecognizer?.isEnabled = allowsSingleTapCapture }
+    }
 
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration {
         .none
@@ -341,6 +454,19 @@ final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
         twoFingerTap.delegate = self
         addGestureRecognizer(twoFingerTap)
         twoFingerTapRecognizer = twoFingerTap
+
+        let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
+        singleTap.numberOfTouchesRequired = 1
+        singleTap.numberOfTapsRequired = 1
+        singleTap.isEnabled = false
+        addGestureRecognizer(singleTap)
+        singleTapRecognizer = singleTap
+    }
+
+    @objc private func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
+        let pt = recognizer.location(in: self)
+        let zoom = max(0.5, zoomScale)
+        onSingleTap?(CGPoint(x: pt.x / zoom, y: pt.y / zoom))
     }
 
     func gestureRecognizer(
@@ -370,17 +496,35 @@ final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
         DispatchQueue.main.async { action?() }
     }
 
+    var layout = CanvasLayout() {
+        didSet { if layout != oldValue { setNeedsLayout() } }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let zoom = max(0.5, zoomScale)
-        let pageSize = CGSize(
-            width: max(840, bounds.width / zoom),
-            height: max(1_200, bounds.height / zoom)
-        )
+        let pageSize = layout.contentSize(viewport: bounds.size, zoom: zoom)
         let scaledContentSize = CGSize(width: pageSize.width * zoom, height: pageSize.height * zoom)
         if contentSize != scaledContentSize {
             contentSize = scaledContentSize
         }
+        let inset = layout.contentInset(viewport: bounds.size, zoom: zoom)
+        if contentInset != inset {
+            contentInset = inset
+        }
+    }
+
+    /// Scrolls so `point` (in canvas points) sits near the top-left of the screen.
+    func scroll(toCanvasPoint point: CGPoint) {
+        layoutIfNeeded()
+        let zoom = max(0.5, zoomScale)
+        let maxX = max(-contentInset.left, contentSize.width + contentInset.right - bounds.width)
+        let maxY = max(-contentInset.top, contentSize.height + contentInset.bottom - bounds.height)
+        let target = CGPoint(
+            x: min(max(-contentInset.left, point.x * zoom), maxX),
+            y: min(max(-contentInset.top, point.y * zoom), maxY)
+        )
+        setContentOffset(target, animated: false)
     }
 
     #if !targetEnvironment(macCatalyst)

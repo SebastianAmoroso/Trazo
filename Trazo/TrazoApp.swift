@@ -1,5 +1,7 @@
 import SwiftUI
 import PencilKit
+import PhotosUI
+import UniformTypeIdentifiers
 
 @main
 struct TrazoApp: App {
@@ -18,13 +20,25 @@ private struct LibraryView: View {
     @State private var selection: UUID?
     @State private var showingLibrary = false
     @State private var searchText = ""
+    @State private var selectedFolder: String? = nil
     @State private var notebookPendingDeletion: Notebook?
+    @State private var organizationNotebook: Notebook?
+    @State private var draftFolder = ""
+    @State private var draftTags = ""
     @Environment(\.scenePhase) private var scenePhase
 
     private var filteredNotebooks: [Notebook] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return store.notebooks }
-        return store.notebooks.filter { $0.title.localizedCaseInsensitiveContains(query) }
+        return store.notebooks.filter { notebook in
+            if let selectedFolder, notebook.folder != selectedFolder {
+                return false
+            }
+            guard !query.isEmpty else { return true }
+            let inTitle = notebook.title.localizedCaseInsensitiveContains(query)
+            let inFolder = notebook.folder?.localizedCaseInsensitiveContains(query) ?? false
+            let inTags = notebook.tags?.contains(where: { $0.localizedCaseInsensitiveContains(query) }) ?? false
+            return inTitle || inFolder || inTags
+        }
     }
 
     private var pinnedNotebooks: [Notebook] {
@@ -78,8 +92,22 @@ private struct LibraryView: View {
             NotebookPlaceholder(title: "Sin cuadernos", icon: "books.vertical", message: "Crea uno con el botón +.")
                 .frame(minHeight: 136)
         } else {
-            TextField("Buscar cuadernos", text: $searchText)
+            TextField("Buscar cuadernos, carpetas o etiquetas", text: $searchText)
                 .textFieldStyle(.roundedBorder)
+            if !store.allFolders.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        folderChip(title: "Todas", isSelected: selectedFolder == nil) {
+                            selectedFolder = nil
+                        }
+                        ForEach(store.allFolders, id: \.self) { folder in
+                            folderChip(title: folder, isSelected: selectedFolder == folder) {
+                                selectedFolder = selectedFolder == folder ? nil : folder
+                            }
+                        }
+                    }
+                }
+            }
             if filteredNotebooks.isEmpty {
                 NotebookPlaceholder(title: "Sin resultados", icon: "magnifyingglass")
                     .frame(minHeight: 125)
@@ -87,6 +115,21 @@ private struct LibraryView: View {
                 notebookList
             }
         }
+    }
+
+    private func folderChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption2.weight(isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? TrazoTheme.accentColor : .secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    isSelected ? TrazoTheme.accentColor.opacity(0.14) : Color.primary.opacity(0.06),
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
     }
 
     private static let rowHeight: CGFloat = 76
@@ -226,11 +269,34 @@ private struct LibraryView: View {
             } label: {
                 Label("Duplicar", systemImage: "plus.square.on.square")
             }
+            Button {
+                draftFolder = notebook.folder ?? ""
+                draftTags = (notebook.tags ?? []).joined(separator: ", ")
+                organizationNotebook = notebook
+            } label: {
+                Label("Carpeta y etiquetas", systemImage: "folder")
+            }
             Divider()
             Button(role: .destructive) {
                 notebookPendingDeletion = notebook
             } label: {
                 Label("Eliminar", systemImage: "trash")
+            }
+        }
+        .alert("Carpeta y etiquetas", isPresented: Binding(
+            get: { organizationNotebook != nil },
+            set: { if !$0 { organizationNotebook = nil } }
+        )) {
+            TextField("Carpeta (opcional)", text: $draftFolder)
+            TextField("Etiquetas separadas por coma", text: $draftTags)
+            Button("Cancelar", role: .cancel) { organizationNotebook = nil }
+            Button("Guardar") {
+                if let nb = organizationNotebook {
+                    store.setFolder(draftFolder, for: nb.id)
+                    let tags = draftTags.split(separator: ",").map { String($0) }
+                    store.setTags(tags, for: nb.id)
+                }
+                organizationNotebook = nil
             }
         }
     }
@@ -260,10 +326,13 @@ private struct NotebookView: View {
     let notebook: Notebook
     @ObservedObject var store: NotebookStore
 
+    @State private var pages: [NotebookPage] = []
+    @State private var activePageID: UUID = UUID()
     @State private var layers: [CanvasLayer] = []
     @State private var drawings: [UUID: PKDrawing] = [:]
     @State private var activeLayerID: UUID = UUID()
     @State private var textNotes: [CanvasTextNote] = []
+    @State private var mediaItems: [CanvasMediaItem] = []
     @State private var isLoaded = false
     @State private var loadingError: String?
 
@@ -273,6 +342,10 @@ private struct NotebookView: View {
     @State private var showingPaper = false
     @State private var showingLayers = false
     @State private var showingColors = false
+    @State private var showingPages = false
+    @State private var showingPhotoPicker = false
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var showingPDFImporter = false
     @State private var shareItems: [Any]?
     @State private var exportError: String?
     @State private var draftTitle = ""
@@ -317,12 +390,26 @@ private struct NotebookView: View {
                             drawWithFinger: drawWithFinger,
                             drawingChanged: { layerID, updatedDrawing in
                                 drawings[layerID] = updatedDrawing
-                                store.queueLayerDrawing(updatedDrawing, layerID: layerID, layers: layers, for: notebook.id)
+                                store.queuePageLayerDrawing(updatedDrawing, layerID: layerID, layers: layers, for: notebook.id, pageID: activePageID)
                             },
                             viewportChanged: { offset, _ in
                                 viewportOffset = offset
-                            }
+                            },
+                            onCanvasTap: handleCanvasTap
                         )
+                        .overlay {
+                            if !mediaItems.isEmpty {
+                                MediaOverlay(
+                                    items: $mediaItems,
+                                    store: store,
+                                    contentOffset: viewportOffset,
+                                    zoomScale: controls.zoomScale,
+                                    onCommit: {
+                                        store.setMediaItems(mediaItems, for: notebook.id, pageID: activePageID)
+                                    }
+                                )
+                            }
+                        }
                         .overlay {
                             if !textNotes.isEmpty {
                                 CanvasTextOverlay(
@@ -331,9 +418,14 @@ private struct NotebookView: View {
                                     contentOffset: viewportOffset,
                                     zoomScale: controls.zoomScale,
                                     onCommit: {
-                                        store.setTextNotes(textNotes, for: notebook.id)
+                                        store.setTextNotes(textNotes, for: notebook.id, pageID: activePageID)
                                     }
                                 )
+                            }
+                        }
+                        .overlay {
+                            if controls.mode == .laser {
+                                LaserOverlay()
                             }
                         }
 
@@ -451,6 +543,39 @@ private struct NotebookView: View {
                 ShareSheet(items: shareItems)
             }
         }
+        .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+        .onChange(of: selectedPhotoItem) { newItem in
+            guard let newItem else { return }
+            Task {
+                if let data = try? await newItem.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data),
+                   let filename = store.saveMediaImage(image) {
+                    let ratio = image.size.height / max(1, image.size.width)
+                    let width: Double = 360
+                    let item = CanvasMediaItem(filename: filename, width: width, height: width * ratio)
+                    mediaItems.append(item)
+                    store.setMediaItems(mediaItems, for: notebook.id, pageID: activePageID)
+                }
+                selectedPhotoItem = nil
+            }
+        }
+        .fileImporter(isPresented: $showingPDFImporter, allowedContentTypes: [.pdf]) { result in
+            guard case .success(let url) = result else { return }
+            let rendered = PDFImporterHelper.renderPages(from: url)
+            for (idx, image) in rendered.enumerated() {
+                guard let filename = store.saveMediaImage(image) else { continue }
+                let ratio = image.size.height / max(1, image.size.width)
+                let width: Double = 700
+                let item = CanvasMediaItem(filename: filename, x: 70, y: 70, width: width, height: width * ratio)
+                if idx == 0 {
+                    mediaItems.append(item)
+                    store.setMediaItems(mediaItems, for: notebook.id, pageID: activePageID)
+                } else if let newPage = store.addPage(for: notebook.id) {
+                    store.setMediaItems([item], for: notebook.id, pageID: newPage.id)
+                }
+            }
+            pages = store.pages(for: notebook.id)
+        }
         .task { loadDrawing() }
         .onChange(of: activeLayerID) { layerID in
             if isLoaded { store.setActiveLayer(layerID, for: notebook.id) }
@@ -521,9 +646,9 @@ private struct NotebookView: View {
                 activeLayerID: $activeLayerID,
                 paper: currentPaper,
                 onCommit: {
-                    store.queueLayerMetadata(layers, for: notebook.id)
+                    store.queuePageLayerMetadata(layers, activeLayerID: activeLayerID, for: notebook.id, pageID: activePageID)
                     if let activeDrawing = drawings[activeLayerID] {
-                        store.queueLayerDrawing(activeDrawing, layerID: activeLayerID, layers: layers, for: notebook.id)
+                        store.queuePageLayerDrawing(activeDrawing, layerID: activeLayerID, layers: layers, for: notebook.id, pageID: activePageID)
                     }
                 },
                 onClearLayer: { layerID in
@@ -531,10 +656,52 @@ private struct NotebookView: View {
                         controls.clearActiveLayer()
                     } else {
                         drawings[layerID] = PKDrawing()
-                        store.queueLayerDrawing(PKDrawing(), layerID: layerID, layers: layers, for: notebook.id)
+                        store.queuePageLayerDrawing(PKDrawing(), layerID: layerID, layers: layers, for: notebook.id, pageID: activePageID)
                     }
                 },
                 onClose: { showingLayers = false }
+            )
+            .trazoAnchoredPopover()
+        }
+        .onChange(of: activeLayerID) { newID in
+            store.queuePageLayerMetadata(layers, activeLayerID: newID, for: notebook.id, pageID: activePageID)
+        }
+
+        Button {
+            showingPaper = false
+            showingBrushLibrary = false
+            showingLayers = false
+            showingColors = false
+            showingPages.toggle()
+        } label: {
+            Label("Páginas", systemImage: "doc.on.doc")
+                .trazoToolbarIcon()
+        }
+        .popover(isPresented: $showingPages, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            PageBarView(
+                pages: pages,
+                activePageID: activePageID,
+                onSelect: { switchToPage($0) },
+                onAdd: {
+                    if let newPage = store.addPage(for: notebook.id) {
+                        pages = store.pages(for: notebook.id)
+                        switchToPage(newPage.id)
+                    }
+                },
+                onDuplicate: { pageID in
+                    if let copy = store.duplicatePage(pageID, for: notebook.id) {
+                        pages = store.pages(for: notebook.id)
+                        switchToPage(copy.id)
+                    }
+                },
+                onDelete: { pageID in
+                    store.deletePage(pageID, for: notebook.id)
+                    pages = store.pages(for: notebook.id)
+                    if activePageID == pageID, let first = pages.first {
+                        switchToPage(first.id)
+                    }
+                },
+                onClose: { showingPages = false }
             )
             .trazoAnchoredPopover()
         }
@@ -569,9 +736,39 @@ private struct NotebookView: View {
                     colorHex: currentPaper.isDark ? "#FFFFFF" : "#1C1C1E"
                 )
                 textNotes.append(note)
-                store.setTextNotes(textNotes, for: notebook.id)
+                store.setTextNotes(textNotes, for: notebook.id, pageID: activePageID)
             } label: {
                 Label("Agregar nota de texto", systemImage: "text.bubble")
+            }
+
+            Button {
+                showingPhotoPicker = true
+            } label: {
+                Label("Importar imagen", systemImage: "photo.on.rectangle")
+            }
+
+            Button {
+                showingPDFImporter = true
+            } label: {
+                Label("Importar PDF", systemImage: "doc.badge.plus")
+            }
+
+            Button {
+                controls.toggle(.laser)
+            } label: {
+                Label(controls.mode == .laser ? "Desactivar puntero láser" : "Puntero láser", systemImage: "wand.and.rays")
+            }
+
+            Menu {
+                ForEach(SymmetryMode.allCases) { sym in
+                    Button {
+                        controls.symmetryMode = sym
+                    } label: {
+                        Label(sym.rawValue, systemImage: controls.symmetryMode == sym ? "checkmark" : sym.symbol)
+                    }
+                }
+            } label: {
+                Label("Simetría: \(controls.symmetryMode.rawValue)", systemImage: controls.symmetryMode.symbol)
             }
 
             Menu {
@@ -679,16 +876,63 @@ private struct NotebookView: View {
     }
 
     private func loadDrawing() {
+        pages = store.pages(for: notebook.id)
+        let targetPageID = notebook.activePageID.flatMap { id in pages.contains(where: { $0.id == id }) ? id : nil }
+            ?? pages.first?.id ?? UUID()
+        switchToPage(targetPageID)
+    }
+
+    private func switchToPage(_ pageID: UUID) {
         do {
-            let state = try store.layerState(for: notebook.id)
+            store.setActivePage(pageID, for: notebook.id)
+            activePageID = pageID
+            let state = try store.pageLayerState(for: notebook.id, pageID: pageID)
             layers = state.layers
             drawings = state.drawings
             activeLayerID = state.activeLayerID
-            textNotes = notebook.textNotes ?? []
+            let page = pages.first(where: { $0.id == pageID })
+            textNotes = page?.textNotes ?? []
+            mediaItems = page?.mediaItems ?? []
             isLoaded = true
             loadingError = nil
         } catch {
             loadingError = error.localizedDescription
+        }
+    }
+
+    private func handleCanvasTap(at point: CGPoint) {
+        if controls.mode == .eyedropper {
+            let composite = ExportHelper.renderImage(
+                paper: currentPaper,
+                settings: currentSettings,
+                layers: layers,
+                drawings: drawings,
+                textNotes: textNotes
+            )
+            if let sampled = CanvasColorSampler.sampleColor(at: point, in: composite) {
+                controls.selectColor(sampled)
+                controls.showFeedback("Color tomado")
+            }
+        } else if controls.mode == .fill {
+            let activeDrawing = drawings[activeLayerID] ?? PKDrawing()
+            if let fillImage = CanvasColorSampler.floodFill(
+                at: point,
+                fillColor: controls.inkColor.withAlphaComponent(controls.opacity),
+                in: activeDrawing,
+                canvasSize: ExportHelper.defaultCanvasSize
+            ), let filename = store.saveMediaImage(fillImage) {
+                let item = CanvasMediaItem(
+                    filename: filename,
+                    x: 0,
+                    y: 0,
+                    width: ExportHelper.defaultCanvasSize.width,
+                    height: ExportHelper.defaultCanvasSize.height
+                )
+                mediaItems.append(item)
+                store.setMediaItems(mediaItems, for: notebook.id, pageID: activePageID)
+                controls.useTrazoBrush()
+                controls.showFeedback("Rellenado")
+            }
         }
     }
 }

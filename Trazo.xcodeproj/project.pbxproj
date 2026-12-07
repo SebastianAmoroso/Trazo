@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		051DE70FC83813C23478EA14 /* LaserOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A126C0A897BC7700B67C431 /* LaserOverlay.swift */; };
+		09A3721737751ED649E8E431 /* MediaOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB28B7237638778096D3B43 /* MediaOverlay.swift */; };
 		164F4F1E646D427126F584A1 /* FloatingLibraryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECA82DB7BE39FD414C392134 /* FloatingLibraryPanel.swift */; };
 		19917CE255412D93C8CDEF30 /* BrushAdjustments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 608E366B0D234243307E1066 /* BrushAdjustments.swift */; };
 		235C6C6D9E3E22AB1E49A678 /* NotebookStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D8B1B5C7AF8B4A286759CE5 /* NotebookStore.swift */; };
@@ -20,6 +22,8 @@
 		697058FC61B4F479D9F37CC7 /* LayersPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93B8F773C479E641F26B3F7D /* LayersPanel.swift */; };
 		699480871B941D75DC3BF7C7 /* TrazoGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01BFE53610B2BE58C8279D72 /* TrazoGlass.swift */; };
 		703FC0A467F52C3ABDA10A8D /* PaperTemplate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B73B6357A7C2DA0D74264DE7 /* PaperTemplate.swift */; };
+		76EF8B90809D6D1D5FC6D3F5 /* PageBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8093AF2A9B49E282E9546AE4 /* PageBarView.swift */; };
+		9EC6378931B9D95C5779092B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3A0D634F1420A0CE82296C1B /* Assets.xcassets */; };
 		A0896EE4245EE8CE922A6712 /* InkCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5B40971E97DC6B8B77DCD8B /* InkCanvas.swift */; };
 		A0F5602FD2C868C3B4D5A19F /* NotebookThumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86C1889831191B51D1B02B13 /* NotebookThumbnail.swift */; };
 		B647882A136A254C86BA9509 /* BrushPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD92276D367886C2653AAC85 /* BrushPanel.swift */; };
@@ -27,6 +31,7 @@
 		D09AC05B9E2B25D4AE8C24F0 /* CanvasTextOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 282F8C6605FB4E2564B836E0 /* CanvasTextOverlay.swift */; };
 		D3DE8CFA424917AB94B5B4D0 /* PaperGuidePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1754AD42BE37138E4A4433E0 /* PaperGuidePicker.swift */; };
 		EF66B34DF12CD2D2B2190BFE /* TrazoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 620C31C0EEFA216A8A90D1CC /* TrazoApp.swift */; };
+		F628384FD19DB4172B41B13E /* CanvasAssist.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61E8639FEF5CF90152F18069 /* CanvasAssist.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -43,13 +48,17 @@
 		01BFE53610B2BE58C8279D72 /* TrazoGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrazoGlass.swift; sourceTree = "<group>"; };
 		1754AD42BE37138E4A4433E0 /* PaperGuidePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperGuidePicker.swift; sourceTree = "<group>"; };
 		282F8C6605FB4E2564B836E0 /* CanvasTextOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasTextOverlay.swift; sourceTree = "<group>"; };
+		3A0D634F1420A0CE82296C1B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		40A485BD1474642C1D065894 /* PaperPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperPickerView.swift; sourceTree = "<group>"; };
 		49A1B04DE106D90A05573E78 /* BrushPreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrushPreset.swift; sourceTree = "<group>"; };
 		5DB59F1A3082B929F91E8AEE /* DrawingTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrawingTools.swift; sourceTree = "<group>"; };
 		608E366B0D234243307E1066 /* BrushAdjustments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrushAdjustments.swift; sourceTree = "<group>"; };
+		61E8639FEF5CF90152F18069 /* CanvasAssist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasAssist.swift; sourceTree = "<group>"; };
 		620C31C0EEFA216A8A90D1CC /* TrazoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrazoApp.swift; sourceTree = "<group>"; };
 		697586124C33A86F779B2A56 /* NotebookIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookIndex.swift; sourceTree = "<group>"; };
+		6A126C0A897BC7700B67C431 /* LaserOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaserOverlay.swift; sourceTree = "<group>"; };
 		7D8B1B5C7AF8B4A286759CE5 /* NotebookStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookStore.swift; sourceTree = "<group>"; };
+		8093AF2A9B49E282E9546AE4 /* PageBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageBarView.swift; sourceTree = "<group>"; };
 		86C1889831191B51D1B02B13 /* NotebookThumbnail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookThumbnail.swift; sourceTree = "<group>"; };
 		88CE420F9AA9BCF5C41BF4E4 /* BrushLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrushLibrary.swift; sourceTree = "<group>"; };
 		93B8F773C479E641F26B3F7D /* LayersPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayersPanel.swift; sourceTree = "<group>"; };
@@ -62,6 +71,7 @@
 		E2FF8AE800AADDED9EF47D60 /* ColorPalettePopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPalettePopover.swift; sourceTree = "<group>"; };
 		ECA82DB7BE39FD414C392134 /* FloatingLibraryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingLibraryPanel.swift; sourceTree = "<group>"; };
 		F620D79DB011EFFF08A4D0F6 /* NotebookTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookTests.swift; sourceTree = "<group>"; };
+		FCB28B7237638778096D3B43 /* MediaOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaOverlay.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -77,20 +87,25 @@
 		D3EEF1AA4375C700F41CBD76 /* Trazo */ = {
 			isa = PBXGroup;
 			children = (
+				3A0D634F1420A0CE82296C1B /* Assets.xcassets */,
 				608E366B0D234243307E1066 /* BrushAdjustments.swift */,
 				88CE420F9AA9BCF5C41BF4E4 /* BrushLibrary.swift */,
 				AD92276D367886C2653AAC85 /* BrushPanel.swift */,
 				49A1B04DE106D90A05573E78 /* BrushPreset.swift */,
+				61E8639FEF5CF90152F18069 /* CanvasAssist.swift */,
 				282F8C6605FB4E2564B836E0 /* CanvasTextOverlay.swift */,
 				E2FF8AE800AADDED9EF47D60 /* ColorPalettePopover.swift */,
 				5DB59F1A3082B929F91E8AEE /* DrawingTools.swift */,
 				ACE8D2068B8EED6302D73A3B /* ExportHelper.swift */,
 				ECA82DB7BE39FD414C392134 /* FloatingLibraryPanel.swift */,
 				B5B40971E97DC6B8B77DCD8B /* InkCanvas.swift */,
+				6A126C0A897BC7700B67C431 /* LaserOverlay.swift */,
 				93B8F773C479E641F26B3F7D /* LayersPanel.swift */,
+				FCB28B7237638778096D3B43 /* MediaOverlay.swift */,
 				697586124C33A86F779B2A56 /* NotebookIndex.swift */,
 				7D8B1B5C7AF8B4A286759CE5 /* NotebookStore.swift */,
 				86C1889831191B51D1B02B13 /* NotebookThumbnail.swift */,
+				8093AF2A9B49E282E9546AE4 /* PageBarView.swift */,
 				1754AD42BE37138E4A4433E0 /* PaperGuidePicker.swift */,
 				40A485BD1474642C1D065894 /* PaperPickerView.swift */,
 				B73B6357A7C2DA0D74264DE7 /* PaperTemplate.swift */,
@@ -143,6 +158,7 @@
 			buildConfigurationList = 9A7847BF3357D780D02A5088 /* Build configuration list for PBXNativeTarget "Trazo" */;
 			buildPhases = (
 				78FB0314FC3AF31B5E298D4F /* Sources */,
+				28A8FCE5766232245B7C2575 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -189,6 +205,17 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		28A8FCE5766232245B7C2575 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9EC6378931B9D95C5779092B /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		78FB0314FC3AF31B5E298D4F /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -198,16 +225,20 @@
 				31461442D52A6DFFE999689C /* BrushLibrary.swift in Sources */,
 				B647882A136A254C86BA9509 /* BrushPanel.swift in Sources */,
 				3EDED92229C4A3088295F453 /* BrushPreset.swift in Sources */,
+				F628384FD19DB4172B41B13E /* CanvasAssist.swift in Sources */,
 				D09AC05B9E2B25D4AE8C24F0 /* CanvasTextOverlay.swift in Sources */,
 				653989FEE6E46494BC22B19D /* ColorPalettePopover.swift in Sources */,
 				56B113F40BD3F4887C4B688B /* DrawingTools.swift in Sources */,
 				25EC045C898F8115FF37E1DD /* ExportHelper.swift in Sources */,
 				164F4F1E646D427126F584A1 /* FloatingLibraryPanel.swift in Sources */,
 				A0896EE4245EE8CE922A6712 /* InkCanvas.swift in Sources */,
+				051DE70FC83813C23478EA14 /* LaserOverlay.swift in Sources */,
 				697058FC61B4F479D9F37CC7 /* LayersPanel.swift in Sources */,
+				09A3721737751ED649E8E431 /* MediaOverlay.swift in Sources */,
 				C4C8BBD8C574AB84B440371F /* NotebookIndex.swift in Sources */,
 				235C6C6D9E3E22AB1E49A678 /* NotebookStore.swift in Sources */,
 				A0F5602FD2C868C3B4D5A19F /* NotebookThumbnail.swift in Sources */,
+				76EF8B90809D6D1D5FC6D3F5 /* PageBarView.swift in Sources */,
 				D3DE8CFA424917AB94B5B4D0 /* PaperGuidePicker.swift in Sources */,
 				2B5907C08F8B13F4D00F5403 /* PaperPickerView.swift in Sources */,
 				703FC0A467F52C3ABDA10A8D /* PaperTemplate.swift in Sources */,

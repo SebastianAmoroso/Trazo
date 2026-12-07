@@ -31,7 +31,7 @@ enum ShapeKind: String, CaseIterable, Identifiable {
 @MainActor
 final class CanvasControls: ObservableObject {
     enum Mode: Equatable {
-        case ink, eraser, lasso
+        case ink, eraser, lasso, eyedropper, fill, laser
         #if !targetEnvironment(macCatalyst)
         case native
         #endif
@@ -68,6 +68,8 @@ final class CanvasControls: ObservableObject {
     @Published var eraserKind: EraserKind = .vector
     @Published var eraserWidth: Double = 16.0
     @Published var ruler = false
+    @Published var quickShapeEnabled = true
+    @Published var symmetryMode: SymmetryMode = .none
     @Published var zoomScale: CGFloat = 1.0
     @Published private(set) var resetZoomTrigger: Int = 0
     @Published private(set) var canUndo = false
@@ -146,7 +148,7 @@ final class CanvasControls: ObservableObject {
         showFeedback("Rehacer")
     }
 
-    private func showFeedback(_ message: String) {
+    func showFeedback(_ message: String) {
         gestureFeedback = message
         feedbackTask?.cancel()
         feedbackTask = Task { [weak self] in
