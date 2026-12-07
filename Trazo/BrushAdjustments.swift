@@ -1,13 +1,120 @@
 import SwiftUI
 
+/// Floating size/opacity HUD that the user can drag anywhere over the canvas
+/// (by its grip) and collapse into a small button. Position and collapsed
+/// state are remembered between launches.
+struct MovableBrushAdjustments: View {
+    @ObservedObject var controls: CanvasControls
+
+    @AppStorage("brushHUD.offsetX") private var storedX = 0.0
+    @AppStorage("brushHUD.offsetY") private var storedY = 0.0
+    @AppStorage("brushHUD.collapsed") private var collapsed = false
+
+    @GestureState private var dragTranslation: CGSize = .zero
+    @State private var hudSize = CGSize(width: 50, height: 260)
+
+    private let edgeInset: CGFloat = 10
+
+    var body: some View {
+        GeometryReader { geo in
+            let container = geo.size
+            let defaultCenter = CGPoint(x: container.width - edgeInset - hudSize.width / 2,
+                                        y: container.height / 2)
+            let center = clampedCenter(
+                CGPoint(x: defaultCenter.x + storedX + dragTranslation.width,
+                        y: defaultCenter.y + storedY + dragTranslation.height),
+                in: container
+            )
+
+            content(container: container, defaultCenter: defaultCenter)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { hudSize = proxy.size }
+                            .onChange(of: proxy.size) { hudSize = $0 }
+                    }
+                }
+                .position(center)
+                .animation(.spring(response: 0.3, dampingFraction: 0.85), value: collapsed)
+        }
+    }
+
+    @ViewBuilder
+    private func content(container: CGSize, defaultCenter: CGPoint) -> some View {
+        if collapsed {
+            Image(systemName: "slider.vertical.3")
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 42, height: 42)
+                .contentShape(Circle())
+                .trazoGlass(Circle())
+                .onTapGesture { collapsed = false }
+                .gesture(moveGesture(container: container, defaultCenter: defaultCenter, minimumDistance: 6))
+                .accessibilityElement()
+                .accessibilityLabel("Mostrar grosor y opacidad")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { collapsed = false }
+                .transition(.scale.combined(with: .opacity))
+        } else {
+            BrushAdjustments(
+                controls: controls,
+                grip: AnyView(
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 40, height: 22)
+                        .contentShape(Rectangle())
+                        .gesture(moveGesture(container: container, defaultCenter: defaultCenter, minimumDistance: 0))
+                        .accessibilityLabel("Mover ajustes del pincel")
+                ),
+                onCollapse: { collapsed = true }
+            )
+            .transition(.scale.combined(with: .opacity))
+        }
+    }
+
+    private func moveGesture(container: CGSize, defaultCenter: CGPoint, minimumDistance: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: minimumDistance, coordinateSpace: .global)
+            .updating($dragTranslation) { value, state, _ in
+                state = value.translation
+            }
+            .onEnded { value in
+                let proposed = CGPoint(x: defaultCenter.x + storedX + value.translation.width,
+                                       y: defaultCenter.y + storedY + value.translation.height)
+                let final = clampedCenter(proposed, in: container)
+                storedX = final.x - defaultCenter.x
+                storedY = final.y - defaultCenter.y
+            }
+    }
+
+    private func clampedCenter(_ point: CGPoint, in container: CGSize) -> CGPoint {
+        let halfW = hudSize.width / 2 + 6
+        let halfH = hudSize.height / 2 + 6
+        let x = min(max(point.x, halfW), max(halfW, container.width - halfW))
+        let y = min(max(point.y, halfH), max(halfH, container.height - halfH))
+        return CGPoint(x: x, y: y)
+    }
+}
+
 struct BrushAdjustments: View {
     @ObservedObject var controls: CanvasControls
+    var grip: AnyView? = nil
+    var onCollapse: (() -> Void)? = nil
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    private var trackHeight: CGFloat { verticalSizeClass == .compact ? 74 : 108 }
+    private var trackHeight: CGFloat {
+        if TrazoDevice.isPhone {
+            return verticalSizeClass == .compact ? 60 : 84
+        }
+        return verticalSizeClass == .compact ? 74 : 108
+    }
 
     var body: some View {
         VStack(spacing: 12) {
+            if let grip {
+                grip
+                    .padding(.bottom, -6)
+            }
+
             VerticalHUDControl(
                 title: "Grosor",
                 icon: "circle.fill",
@@ -31,6 +138,19 @@ struct BrushAdjustments: View {
                 reading: controls.opacity.formatted(.percent.precision(.fractionLength(0))),
                 trackHeight: trackHeight
             )
+
+            if let onCollapse {
+                Button(action: onCollapse) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, -6)
+                .accessibilityLabel("Ocultar grosor y opacidad")
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 12)

@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
 
+enum TrazoDevice {
+    static var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+    }
+}
+
 enum TrazoTheme {
     static let accentUIColor = UIColor { trait in
         trait.userInterfaceStyle == .dark
@@ -58,29 +64,27 @@ private struct TrazoGlassModifier<Outline: InsettableShape>: ViewModifier {
     let surface: GlassSurface
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), surface == .floating, !reduceTransparency {
-            content.glassEffect(.regular, in: outline)
-        } else {
-            content
-                .background {
-                    fallback
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
-                }
-        }
+        content
+            .background {
+                frostedGlass
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
     }
 
-    private var fallback: some View {
+    private var frostedGlass: some View {
         ZStack {
             if reduceTransparency {
                 outline.fill(Color(uiColor: .secondarySystemBackground))
             } else {
-                if surface == .floating {
-                    outline.fill(.thinMaterial)
-                }
+                outline
+                    .fill(.ultraThinMaterial)
+
                 outline.fill(
                     LinearGradient(
-                        colors: TrazoTheme.glassGradientColors(for: scheme),
+                        colors: scheme == .dark
+                            ? [Color.white.opacity(0.14), Color(red: 0.50, green: 0.70, blue: 0.85).opacity(0.08)]
+                            : [Color.white.opacity(0.45), Color.white.opacity(0.12)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -89,15 +93,20 @@ private struct TrazoGlassModifier<Outline: InsettableShape>: ViewModifier {
 
             outline.strokeBorder(
                 LinearGradient(
-                    colors: TrazoTheme.borderColors(for: scheme),
+                    colors: scheme == .dark
+                        ? [.white.opacity(0.38), .white.opacity(0.08)]
+                        : [.white.opacity(0.85), .black.opacity(0.08)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),
-                lineWidth: 1
+                lineWidth: 0.9
             )
         }
-        .shadow(color: surface == .floating ? .black.opacity(scheme == .dark ? 0.30 : 0.08) : .clear,
-                radius: 10, y: 4)
+        .shadow(
+            color: surface == .floating ? .black.opacity(scheme == .dark ? 0.30 : 0.09) : .clear,
+            radius: 14,
+            y: 6
+        )
     }
 }
 

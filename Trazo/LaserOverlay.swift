@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 struct LaserPoint: Identifiable {
     let id = UUID()

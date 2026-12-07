@@ -79,14 +79,28 @@ private struct NoteCard: View {
     let onDragEnd: (CGFloat, CGFloat) -> Void
 
     @State private var dragOffset: CGSize = .zero
+    @State private var widthDelta: CGFloat = 0
 
     var body: some View {
+        let effectiveWidth = max(120, note.width + widthDelta)
         VStack(alignment: .leading, spacing: 4) {
             if isEditing {
                 HStack(spacing: 6) {
                     Image(systemName: "line.3.horizontal")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                    Button {
+                        note.fontSize = max(12, note.fontSize - 2)
+                    } label: {
+                        Text("A-")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    Button {
+                        note.fontSize = min(48, note.fontSize + 2)
+                    } label: {
+                        Text("A+")
+                            .font(.caption2.weight(.semibold))
+                    }
                     Spacer()
                     Button(role: .destructive, action: onDelete) {
                         Image(systemName: "trash")
@@ -113,7 +127,7 @@ private struct NoteCard: View {
                     .onTapGesture(perform: onTapEdit)
             }
         }
-        .frame(width: note.width * zoomScale)
+        .frame(width: effectiveWidth * zoomScale)
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(isEditing ? Color(uiColor: paper.color).opacity(0.92) : .clear)
@@ -121,6 +135,24 @@ private struct NoteCard: View {
         .overlay {
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(isEditing ? TrazoTheme.accentColor : Color.gray.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: isEditing ? [] : [4, 3]))
+        }
+        .overlay(alignment: .trailing) {
+            if isEditing {
+                Capsule()
+                    .fill(TrazoTheme.accentColor)
+                    .frame(width: 6, height: 24)
+                    .offset(x: 3)
+                    .gesture(
+                        DragGesture()
+                            .onChanged { value in
+                                widthDelta = value.translation.width / zoomScale
+                            }
+                            .onEnded { value in
+                                note.width = max(120, note.width + value.translation.width / zoomScale)
+                                widthDelta = 0
+                            }
+                    )
+            }
         }
         .offset(dragOffset)
         .gesture(

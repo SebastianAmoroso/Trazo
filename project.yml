@@ -32,10 +32,22 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.trazo.escritura.uitests
         SWIFT_VERSION: "5.0"
+  TrazoTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [TrazoTests]
+    dependencies:
+      - target: Trazo
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.trazo.escritura.tests
+        SWIFT_VERSION: "5.0"
 schemes:
   Trazo:
     build:
       targets:
         Trazo: all
+        TrazoTests: [test]
     test:
-      targets: [TrazoUITests]
+      targets: [TrazoTests, TrazoUITests]

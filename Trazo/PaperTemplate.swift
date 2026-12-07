@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PencilKit
 
 enum Paper: String, CaseIterable, Identifiable, Codable {
     case white, ivory, blueprint, charcoal
@@ -26,6 +27,40 @@ enum Paper: String, CaseIterable, Identifiable, Codable {
 
     var isDark: Bool {
         self == .charcoal
+    }
+
+    /// Adapts high-contrast monochrome ink (black <-> white) when switching between light and dark papers.
+    static func adaptedInkColor(_ color: UIColor, from oldPaper: Paper, to newPaper: Paper) -> UIColor? {
+        guard oldPaper.isDark != newPaper.isDark else { return nil }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+        let resolved = color.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        if !resolved.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            var w: CGFloat = 0
+            guard resolved.getWhite(&w, alpha: &a) else { return nil }
+            r = w; g = w; b = w
+        }
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        if !oldPaper.isDark && newPaper.isDark && luminance < 0.24 {
+            return UIColor(white: 0.96, alpha: a)
+        }
+        if oldPaper.isDark && !newPaper.isDark && luminance > 0.78 {
+            return UIColor(white: 0.11, alpha: a)
+        }
+        return nil
+    }
+
+    static func adaptDrawing(_ drawing: PKDrawing, from oldPaper: Paper, to newPaper: Paper) -> PKDrawing {
+        guard oldPaper.isDark != newPaper.isDark, !drawing.strokes.isEmpty else { return drawing }
+        var changed = false
+        let updatedStrokes = drawing.strokes.map { stroke -> PKStroke in
+            guard let newColor = adaptedInkColor(stroke.ink.color, from: oldPaper, to: newPaper) else {
+                return stroke
+            }
+            changed = true
+            let newInk = PKInk(stroke.ink.inkType, color: newColor)
+            return PKStroke(ink: newInk, path: stroke.path, transform: stroke.transform, mask: stroke.mask)
+        }
+        return changed ? PKDrawing(strokes: updatedStrokes) : drawing
     }
 
     func lineColor(opacity: Double) -> UIColor {

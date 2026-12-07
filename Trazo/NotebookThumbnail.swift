@@ -4,10 +4,85 @@ import PencilKit
 struct NotebookThumbnail: View {
     let notebook: Notebook
     let store: NotebookStore
+    var cornerRadius: CGFloat = 12
     @State private var ink: UIImage?
 
     var body: some View {
-        PaperPatternPreview(paper: notebook.paper ?? .white, pattern: (notebook.paperSettings ?? .default).pattern)
+        Group {
+            if let coverHex = notebook.coverColorHex, let coverColor = UIColor(hex: coverHex) {
+                coverPreview(color: Color(uiColor: coverColor))
+            } else {
+                PaperPatternPreview(paper: notebook.paper ?? .white, pattern: (notebook.paperSettings ?? .default).pattern)
+                    .overlay {
+                        if let ink {
+                            Image(uiImage: ink)
+                                .resizable()
+                                .scaledToFit()
+                        }
+                    }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: cornerRadius)
+                .strokeBorder(.primary.opacity(0.14), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.08), radius: 5, y: 2)
+        .accessibilityHidden(true)
+        .task(id: "\(notebook.id)-\(notebook.coverColorHex ?? "")") {
+            guard notebook.coverColorHex == nil else {
+                ink = nil
+                return
+            }
+            let preview = await store.inkThumbnail(for: notebook.id)
+            if !Task.isCancelled {
+                ink = preview
+            }
+        }
+    }
+
+    private func coverPreview(color: Color) -> some View {
+        ZStack(alignment: .leading) {
+            LinearGradient(
+                colors: [color, color.opacity(0.84)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            // Subtle notebook spine
+            Rectangle()
+                .fill(.black.opacity(0.16))
+                .frame(width: 10)
+            Rectangle()
+                .fill(.white.opacity(0.20))
+                .frame(width: 1.5)
+                .padding(.leading, 10)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Spacer()
+                Text(notebook.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 6))
+            }
+            .padding(12)
+            .padding(.leading, 8)
+        }
+    }
+}
+
+struct PageThumbnailView: View {
+    let notebookID: UUID
+    let pageID: UUID
+    let paper: Paper
+    let pattern: PaperPattern
+    let store: NotebookStore
+    @State private var ink: UIImage?
+
+    var body: some View {
+        PaperPatternPreview(paper: paper, pattern: pattern)
             .overlay {
                 if let ink {
                     Image(uiImage: ink)
@@ -15,12 +90,15 @@ struct NotebookThumbnail: View {
                         .scaledToFit()
                 }
             }
-            .frame(width: 42, height: 50)
-            .clipShape(RoundedRectangle(cornerRadius: 7))
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.16)) }
+            .frame(width: 38, height: 48)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(.primary.opacity(0.16), lineWidth: 1)
+            }
             .accessibilityHidden(true)
-            .task(id: notebook.id) {
-                let preview = await store.inkThumbnail(for: notebook.id)
+            .task(id: pageID) {
+                let preview = await store.pageInkThumbnail(for: notebookID, pageID: pageID)
                 if !Task.isCancelled {
                     ink = preview
                 }

@@ -93,6 +93,34 @@ struct CanvasMediaItem: Identifiable, Codable, Equatable {
     }
 }
 
+struct StudyTapeItem: Identifiable, Codable, Equatable {
+    let id: UUID
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+    var colorHex: String
+    var isRevealed: Bool?
+
+    init(
+        id: UUID = UUID(),
+        x: Double,
+        y: Double,
+        width: Double = 180,
+        height: Double = 40,
+        colorHex: String = "#D97706",
+        isRevealed: Bool? = false
+    ) {
+        self.id = id
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.colorHex = colorHex
+        self.isRevealed = isRevealed
+    }
+}
+
 struct NotebookPage: Identifiable, Codable, Equatable {
     let id: UUID
     var layers: [CanvasLayer]
@@ -102,19 +130,25 @@ struct NotebookPage: Identifiable, Codable, Equatable {
     /// How far this page's content is shifted from the page origin. The infinite canvas moves
     /// content to `CanvasLayout.infiniteOrigin` so there is room above and to the left of it.
     var contentOrigin: CGPoint?
+    var isBookmarked: Bool?
+    var studyTapes: [StudyTapeItem]?
 
     init(
         id: UUID = UUID(),
         layers: [CanvasLayer] = [CanvasLayer()],
         activeLayerID: UUID? = nil,
         textNotes: [CanvasTextNote] = [],
-        mediaItems: [CanvasMediaItem] = []
+        mediaItems: [CanvasMediaItem] = [],
+        isBookmarked: Bool? = nil,
+        studyTapes: [StudyTapeItem]? = nil
     ) {
         self.id = id
         self.layers = layers
         self.activeLayerID = activeLayerID ?? layers.first?.id
         self.textNotes = textNotes
         self.mediaItems = mediaItems
+        self.isBookmarked = isBookmarked
+        self.studyTapes = studyTapes
     }
 }
 
@@ -162,6 +196,7 @@ struct Notebook: Identifiable, Codable {
     var tags: [String]?
     /// Continuous sheet, fixed-size pages or infinite canvas. `nil` means `.sheet`.
     var canvasMode: CanvasLayoutMode?
+    var coverColorHex: String?
 }
 
 extension Notebook {
@@ -180,6 +215,7 @@ extension Notebook {
         folder = try? values.decode(String.self, forKey: .folder)
         tags = try? values.decode([String].self, forKey: .tags)
         canvasMode = try? values.decode(CanvasLayoutMode.self, forKey: .canvasMode)
+        coverColorHex = try? values.decode(String.self, forKey: .coverColorHex)
     }
 }
 
@@ -194,6 +230,7 @@ final class NotebookStore: ObservableObject {
     @Published private(set) var notebooks: [Notebook] = []
     @Published private(set) var libraryError: String?
     @Published private(set) var saveError: String?
+    @Published private(set) var handwritingIndex: [UUID: String] = [:]
 
     private let directory: URL
     private let thumbnails = NotebookThumbnails()
@@ -233,6 +270,30 @@ final class NotebookStore: ObservableObject {
             canvasMode: CanvasLayoutMode.defaultForNewNotebooks
         )
         return commitLibrary([notebook] + notebooks) ? notebook : nil
+    }
+
+    func handwritingText(for id: UUID) -> String {
+        handwritingIndex[id] ?? ""
+    }
+
+    func refreshHandwritingIndex(for id: UUID) {
+        let pages = pages(for: id)
+        var allDrawings: [PKDrawing] = []
+        for page in pages {
+            for layer in page.layers where layer.isVisible {
+                if let pending = pendingDrawings[id]?[layer.id] {
+                    allDrawings.append(pending)
+                } else if let loaded = try? loadDrawing(at: layerDrawingURL(notebookID: id, layerID: layer.id)) {
+                    allDrawings.append(loaded)
+                }
+            }
+        }
+        Task { [weak self] in
+            let text = await HandwritingSearch.recognizeText(in: allDrawings)
+            await MainActor.run {
+                self?.handwritingIndex[id] = text
+            }
+        }
     }
 
     func duplicateNotebook(_ id: UUID) -> Notebook? {
@@ -303,9 +364,61 @@ final class NotebookStore: ObservableObject {
     func setPaper(_ paper: Paper, for id: UUID) {
         guard let index = notebooks.firstIndex(where: { $0.id == id }),
               notebooks[index].paper != paper else { return }
+        let oldPaper = notebooks[index].paper ?? .white
         var updated = notebooks
         updated[index].paper = paper
         updated[index].updatedAt = Date()
+
+        if oldPaper.isDark != paper.isDark {
+            let fromHex = oldPaper.isDark ? "#FFFFFF" : "#1C1C1E"
+            let toHex = paper.isDark ? "#FFFFFF" : "#1C1C1E"
+
+            if var notes = updated[index].textNotes {
+                notes = notes.map { note in
+                    var copy = note
+                    if copy.colorHex.caseInsensitiveCompare(fromHex) == .orderedSame {
+                        copy.colorHex = toHex
+                    }
+                    return copy
+                }
+                updated[index].textNotes = notes
+            }
+
+            if var pages = updated[index].pages {
+                for pIdx in pages.indices {
+                    pages[pIdx].textNotes = pages[pIdx].textNotes.map { note in
+                        var copy = note
+                        if copy.colorHex.caseInsensitiveCompare(fromHex) == .orderedSame {
+                            copy.colorHex = toHex
+                        }
+                        return copy
+                    }
+                    for layer in pages[pIdx].layers {
+                        let current = pendingDrawings[id]?[layer.id]
+                            ?? (try? loadDrawing(at: layerDrawingURL(notebookID: id, layerID: layer.id)))
+                        if let current {
+                            let adapted = Paper.adaptDrawing(current, from: oldPaper, to: paper)
+                            var map = pendingDrawings[id] ?? [:]
+                            map[layer.id] = adapted
+                            pendingDrawings[id] = map
+                        }
+                    }
+                }
+                updated[index].pages = pages
+            } else if let state = try? layerState(for: id) {
+                for layer in state.layers {
+                    if let current = state.drawings[layer.id] {
+                        let adapted = Paper.adaptDrawing(current, from: oldPaper, to: paper)
+                        var map = pendingDrawings[id] ?? [:]
+                        map[layer.id] = adapted
+                        pendingDrawings[id] = map
+                    }
+                }
+            }
+            thumbnails.invalidate(id)
+            scheduleSave()
+        }
+
         commitLibrary(updated)
     }
 
@@ -320,6 +433,35 @@ final class NotebookStore: ObservableObject {
 
     var allFolders: [String] {
         Array(Set(notebooks.compactMap { $0.folder?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+    }
+
+    func setCover(_ colorHex: String?, for id: UUID) {
+        guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return }
+        let cleaned = colorHex?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (cleaned?.isEmpty == true) ? nil : cleaned
+        guard notebooks[index].coverColorHex != normalized else { return }
+        var updated = notebooks
+        updated[index].coverColorHex = normalized
+        updated[index].updatedAt = Date()
+        commitLibrary(updated)
+    }
+
+    func setStudyTapes(_ tapes: [StudyTapeItem], for id: UUID, pageID: UUID? = nil) {
+        guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return }
+        var updated = notebooks
+        if let pageID, var pages = updated[index].pages,
+           let pIndex = pages.firstIndex(where: { $0.id == pageID }) {
+            pages[pIndex].studyTapes = tapes
+            updated[index].pages = pages
+        } else {
+            ensurePagesInitialized(in: &updated[index], notebookID: id)
+            if var pages = updated[index].pages, !pages.isEmpty {
+                pages[0].studyTapes = tapes
+                updated[index].pages = pages
+            }
+        }
+        updated[index].updatedAt = Date()
+        commitLibrary(updated)
     }
 
     func setFolder(_ folder: String?, for id: UUID) {
@@ -485,6 +627,34 @@ final class NotebookStore: ObservableObject {
         commitLibrary(updated)
     }
 
+    func togglePageBookmark(_ pageID: UUID, for id: UUID) {
+        guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return }
+        var updated = notebooks
+        ensurePagesInitialized(in: &updated[index], notebookID: id)
+        guard var pages = updated[index].pages,
+              let pIndex = pages.firstIndex(where: { $0.id == pageID }) else { return }
+        let current = pages[pIndex].isBookmarked ?? false
+        pages[pIndex].isBookmarked = !current
+        updated[index].pages = pages
+        updated[index].updatedAt = Date()
+        commitLibrary(updated)
+    }
+
+    func movePage(_ pageID: UUID, direction: Int, for id: UUID) {
+        guard direction == -1 || direction == 1,
+              let index = notebooks.firstIndex(where: { $0.id == id }) else { return }
+        var updated = notebooks
+        ensurePagesInitialized(in: &updated[index], notebookID: id)
+        guard var pages = updated[index].pages,
+              let from = pages.firstIndex(where: { $0.id == pageID }) else { return }
+        let to = from + direction
+        guard to >= 0, to < pages.count else { return }
+        pages.swapAt(from, to)
+        updated[index].pages = pages
+        updated[index].updatedAt = Date()
+        commitLibrary(updated)
+    }
+
     func setCanvasMode(_ mode: CanvasLayoutMode, for id: UUID) {
         guard let index = notebooks.firstIndex(where: { $0.id == id }),
               (notebooks[index].canvasMode ?? .sheet) != mode else { return }
@@ -535,6 +705,7 @@ final class NotebookStore: ObservableObject {
 
     func queuePageLayerDrawing(_ drawing: PKDrawing, layerID: UUID, layers: [CanvasLayer], for notebookID: UUID, pageID: UUID) {
         thumbnails.invalidate(notebookID)
+        thumbnails.invalidate(pageID)
         var map = pendingDrawings[notebookID] ?? [:]
         map[layerID] = drawing
         pendingDrawings[notebookID] = map
@@ -554,6 +725,7 @@ final class NotebookStore: ObservableObject {
 
     func queuePageLayerMetadata(_ layers: [CanvasLayer], activeLayerID: UUID?, for notebookID: UUID, pageID: UUID) {
         thumbnails.invalidate(notebookID)
+        thumbnails.invalidate(pageID)
         if let index = notebooks.firstIndex(where: { $0.id == notebookID }),
            var pages = notebooks[index].pages,
            let pIndex = pages.firstIndex(where: { $0.id == pageID }) {
@@ -572,6 +744,19 @@ final class NotebookStore: ObservableObject {
     }
 
     // MARK: - Multi-layer & Legacy Drawing Persistence
+
+    func pageInkThumbnail(for notebookID: UUID, pageID: UUID) async -> UIImage? {
+        if let notebook = notebooks.first(where: { $0.id == notebookID }),
+           let page = notebook.pages?.first(where: { $0.id == pageID }) {
+            let layers = page.layers.reversed().filter(\.isVisible).map { layer in
+                let content: ThumbnailLayer.Content = pendingDrawings[notebookID]?[layer.id].map { .drawing($0) }
+                    ?? .file(layerDrawingURL(notebookID: notebookID, layerID: layer.id))
+                return ThumbnailLayer(content: content, opacity: layer.opacity)
+            }
+            return await thumbnails.image(for: pageID, layers: layers)
+        }
+        return await inkThumbnail(for: notebookID)
+    }
 
     func inkThumbnail(for id: UUID) async -> UIImage? {
         let metadata = pendingLayerMetadata[id]

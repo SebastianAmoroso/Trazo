@@ -334,3 +334,75 @@ final class SymmetryGuideView: UIView {
         ctx.restoreGState()
     }
 }
+
+enum StrokeStabilizer {
+    /// Smooths jittery handwriting coordinates and normalizes stroke width/force
+    /// toward a uniform Apple-style ink weight while preserving endpoints.
+    static func stabilize(_ stroke: PKStroke, amount: Double) -> PKStroke? {
+        let clamped = min(1.0, max(0.0, amount))
+        let count = stroke.path.count
+        guard clamped > 0.02, count >= 8 else { return nil }
+
+        let firstTime = stroke.path[0].timeOffset
+        let lastTime = stroke.path[count - 1].timeOffset
+        let duration = lastTime - firstTime
+        // Skip very fast flicks/accents so rapid handwriting stays zero-latency.
+        if duration > 0, duration < 0.14, count < 18 {
+            return nil
+        }
+
+        let rawPoints = (0..<count).map { stroke.path[$0] }
+        let passes = max(1, Int(round(clamped * 3)))
+        var locations = rawPoints.map(\.location)
+
+        for _ in 0..<passes {
+            var smoothed = locations
+            for i in 1..<(count - 1) {
+                let prev = locations[i - 1]
+                let curr = locations[i]
+                let next = locations[i + 1]
+                let weight = CGFloat(0.25 + clamped * 0.25)
+                let avgX = (prev.x + next.x) * 0.5
+                let avgY = (prev.y + next.y) * 0.5
+                smoothed[i] = CGPoint(
+                    x: curr.x * (1 - weight) + avgX * weight,
+                    y: curr.y * (1 - weight) + avgY * weight
+                )
+            }
+            locations = smoothed
+        }
+
+        let maxDisplacement = zip(rawPoints, locations).reduce(CGFloat.zero) { best, pair in
+            let dx = pair.1.x - pair.0.location.x
+            let dy = pair.1.y - pair.0.location.y
+            return max(best, hypot(dx, dy))
+        }
+        guard maxDisplacement >= 0.6 else { return nil }
+
+        // Uniformize stroke width and force toward the stroke's average
+        let avgW = rawPoints.map(\.size.width).reduce(0, +) / CGFloat(count)
+        let avgH = rawPoints.map(\.size.height).reduce(0, +) / CGFloat(count)
+        let avgForce = rawPoints.map(\.force).reduce(0, +) / CGFloat(count)
+        let uniformity = CGFloat(clamped * 0.85)
+
+        let stabilizedPoints = zip(rawPoints, locations).map { pt, loc in
+            let w = pt.size.width * (1 - uniformity) + avgW * uniformity
+            let h = pt.size.height * (1 - uniformity) + avgH * uniformity
+            let f = pt.force * (1 - uniformity) + avgForce * uniformity
+            return PKStrokePoint(
+                location: loc,
+                timeOffset: pt.timeOffset,
+                size: CGSize(width: w, height: h),
+                opacity: pt.opacity,
+                force: f,
+                azimuth: pt.azimuth,
+                altitude: pt.altitude
+            )
+        }
+
+        return PKStroke(
+            ink: stroke.ink,
+            path: PKStrokePath(controlPoints: stabilizedPoints, creationDate: stroke.path.creationDate)
+        )
+    }
+}

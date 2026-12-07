@@ -21,6 +21,20 @@
                ReferencedContainer = "container:Trazo.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "D8463745F0FC90E0FFB1FFF4"
+               BuildableName = "TrazoTests.xctest"
+               BlueprintName = "TrazoTests"
+               ReferencedContainer = "container:Trazo.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -39,6 +53,17 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "D8463745F0FC90E0FFB1FFF4"
+               BuildableName = "TrazoTests.xctest"
+               BlueprintName = "TrazoTests"
+               ReferencedContainer = "container:Trazo.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
          <TestableReference
             skipped = "NO"
             parallelizable = "NO">

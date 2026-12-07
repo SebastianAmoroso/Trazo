@@ -43,8 +43,10 @@ struct InkCanvas: UIViewRepresentable {
 
         context.coordinator.container = container
         context.coordinator.activeLayerID = activeLayerID
+        controls.activeHistoryLayerID = activeLayerID
         let initialDrawing = drawings[activeLayerID] ?? PKDrawing()
         context.coordinator.lastStrokeCount = initialDrawing.strokes.count
+        context.coordinator.lastCommittedDrawing = initialDrawing
         canvas.drawing = initialDrawing
         container.layout = layout
         container.syncPaper(paper, settings: paperSettings)
@@ -73,9 +75,11 @@ struct InkCanvas: UIViewRepresentable {
         if coordinator.activeLayerID != activeLayerID {
             coordinator.isSwitchingLayer = true
             coordinator.activeLayerID = activeLayerID
+            controls.activeHistoryLayerID = activeLayerID
             let nextDrawing = drawings[activeLayerID] ?? PKDrawing()
             coordinator.lastStrokeCount = nextDrawing.strokes.count
-            canvas.drawing = nextDrawing
+            coordinator.lastCommittedDrawing = nextDrawing
+            canvas.drawing = PKDrawing(strokes: nextDrawing.strokes)
             canvas.undoManager?.removeAllActions()
             Task { @MainActor [weak controls] in controls?.refreshHistory() }
             coordinator.isSwitchingLayer = false
@@ -86,7 +90,8 @@ struct InkCanvas: UIViewRepresentable {
             coordinator.isSwitchingLayer = true
             let reloaded = drawings[activeLayerID] ?? PKDrawing()
             coordinator.lastStrokeCount = reloaded.strokes.count
-            canvas.drawing = reloaded
+            coordinator.lastCommittedDrawing = reloaded
+            canvas.drawing = PKDrawing(strokes: reloaded.strokes)
             canvas.undoManager?.removeAllActions()
             Task { @MainActor [weak controls] in controls?.refreshHistory() }
             coordinator.isSwitchingLayer = false
@@ -123,7 +128,7 @@ struct InkCanvas: UIViewRepresentable {
         canvas.useNativePalette(nil)
         #endif
         if #available(iOS 18.0, *) {
-            canvas.isDrawingEnabled = activeVisible && !activeLocked && controls.mode != .eyedropper && controls.mode != .fill && controls.mode != .laser
+            canvas.isDrawingEnabled = activeVisible && !activeLocked && controls.mode != .eyedropper && controls.mode != .fill && controls.mode != .laser && controls.mode != .lasso
         }
         let currentTool = canvas.tool
         let nextTool = controls.tool
@@ -160,6 +165,7 @@ struct InkCanvas: UIViewRepresentable {
         var lastResetZoomTrigger = 0
         var lastReloadToken = 0
         var lastStrokeCount = 0
+        var lastCommittedDrawing = PKDrawing()
 
         #if !targetEnvironment(macCatalyst)
         lazy var palette: PKToolPicker = {
@@ -202,9 +208,12 @@ struct InkCanvas: UIViewRepresentable {
             var currentDrawing = canvasView.drawing
             let newCount = currentDrawing.strokes.count
 
-            if newCount == lastStrokeCount + 1, let lastStroke = currentDrawing.strokes.last {
+            if controls?.isApplyingProgrammaticDrawing != true,
+               newCount == lastStrokeCount + 1,
+               let lastStroke = currentDrawing.strokes.last {
                 var modified = false
                 var primaryStroke = lastStroke
+                let previousDrawing = PKDrawing(strokes: Array(currentDrawing.strokes.prefix(lastStrokeCount)))
 
                 // QuickShape auto-snap for large geometric strokes
                 if controls?.quickShapeEnabled == true, controls?.mode == .ink,
@@ -214,6 +223,18 @@ struct InkCanvas: UIViewRepresentable {
                     currentDrawing.strokes[newCount - 1] = snapped
                     modified = true
                     Task { @MainActor [weak controls] in controls?.showFeedback("QuickShape") }
+                } else if let stab = controls?.stabilization, stab > 0.02,
+                          controls?.mode == .ink || {
+                              #if !targetEnvironment(macCatalyst)
+                              return controls?.mode == .native
+                              #else
+                              return false
+                              #endif
+                          }(),
+                          let stabilized = StrokeStabilizer.stabilize(lastStroke, amount: stab) {
+                    primaryStroke = stabilized
+                    currentDrawing.strokes[newCount - 1] = stabilized
+                    modified = true
                 }
 
                 // Symmetry mirroring
@@ -231,12 +252,41 @@ struct InkCanvas: UIViewRepresentable {
                 }
 
                 if modified {
+                    let cover = canvasView.snapshotView(afterScreenUpdates: false)
+                    if let cover {
+                        cover.frame = canvasView.frame
+                        cover.isUserInteractionEnabled = false
+                        canvasView.superview?.insertSubview(cover, aboveSubview: canvasView)
+                    }
                     isSwitchingLayer = true
-                    canvasView.drawing = currentDrawing
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    currentDrawing = PKDrawing(strokes: currentDrawing.strokes)
+                    UIView.performWithoutAnimation {
+                        canvasView.drawing = currentDrawing
+                    }
+                    CATransaction.commit()
                     isSwitchingLayer = false
+                    if let cover {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                            cover.removeFromSuperview()
+                        }
+                    }
                 }
             }
 
+            let changed = currentDrawing.strokes.count != lastCommittedDrawing.strokes.count
+                || currentDrawing.bounds != lastCommittedDrawing.bounds
+            if controls?.isApplyingProgrammaticDrawing != true, changed {
+                if canvasView.undoManager?.isUndoing == true {
+                    controls?.noteNativeUndo(previous: lastCommittedDrawing, for: activeLayerID)
+                } else if canvasView.undoManager?.isRedoing == true {
+                    controls?.noteNativeRedo(previous: lastCommittedDrawing, for: activeLayerID)
+                } else {
+                    controls?.recordHistoryStep(previous: lastCommittedDrawing, for: activeLayerID)
+                }
+            }
+            lastCommittedDrawing = currentDrawing
             lastStrokeCount = currentDrawing.strokes.count
             drawingChanged(activeLayerID, currentDrawing)
             // The undo manager registers some changes after the drawing delegate call.

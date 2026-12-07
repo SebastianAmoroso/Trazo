@@ -28,6 +28,22 @@ enum ShapeKind: String, CaseIterable, Identifiable {
     }
 }
 
+struct FavoriteBrush: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var presetRaw: String
+    var colorHex: String
+    var width: Double
+    var opacity: Double
+
+    var preset: BrushPreset {
+        BrushPreset(rawValue: presetRaw) ?? .ballpoint
+    }
+
+    var color: UIColor {
+        UIColor(hex: colorHex) ?? UIColor(white: 0.11, alpha: 1)
+    }
+}
+
 @MainActor
 final class CanvasControls: ObservableObject {
     enum Mode: Equatable {
@@ -69,15 +85,28 @@ final class CanvasControls: ObservableObject {
     @Published var eraserWidth: Double = 16.0
     @Published var ruler = false
     @Published var quickShapeEnabled = true
+    @Published var stabilization: Double = 0.0
     @Published var symmetryMode: SymmetryMode = .none
     @Published var zoomScale: CGFloat = 1.0
     @Published private(set) var resetZoomTrigger: Int = 0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     @Published private(set) var gestureFeedback: String?
+    @Published private(set) var favoriteBrushes: [FavoriteBrush] = []
+    @Published var selectedLassoIndices: [Int] = []
+    var isApplyingProgrammaticDrawing = false
+    var activeHistoryLayerID: UUID = UUID()
+    private var undoStacks: [UUID: [PKDrawing]] = [:]
+    private var redoStacks: [UUID: [PKDrawing]] = [:]
+    private static let maxHistorySteps = 60
     private var feedbackTask: Task<Void, Never>?
+    private static let favoritesKey = "trazo.favoriteBrushes"
 
     weak var canvas: PKCanvasView?
+
+    init() {
+        loadFavorites()
+    }
 
     var widthRange: ClosedRange<Double> {
         brush.widthRange
@@ -123,29 +152,245 @@ final class CanvasControls: ObservableObject {
         if !recentColors.contains(where: { $0.isEqual(resolved) }) {
             recentColors = [resolved] + recentColors.prefix(5)
         }
-        mode = .ink
+        if mode == .lasso, !selectedLassoIndices.isEmpty {
+            recolorLassoSelection(resolved)
+        } else {
+            mode = .ink
+        }
+    }
+
+    func saveCurrentBrushAsFavorite() {
+        let hex = inkColor.hexString
+        let roundedW = (width * 10).rounded() / 10
+        let roundedO = (opacity * 100).rounded() / 100
+        if favoriteBrushes.contains(where: {
+            $0.presetRaw == brush.rawValue
+                && $0.colorHex == hex
+                && abs($0.width - roundedW) < 0.05
+                && abs($0.opacity - roundedO) < 0.01
+        }) {
+            showFeedback("Ya está en favoritos")
+            return
+        }
+        let item = FavoriteBrush(presetRaw: brush.rawValue, colorHex: hex, width: roundedW, opacity: roundedO)
+        if favoriteBrushes.count >= 6 {
+            favoriteBrushes.removeLast()
+        }
+        favoriteBrushes.insert(item, at: 0)
+        persistFavorites()
+        showFeedback("Pincel guardado")
+    }
+
+    func applyFavorite(_ fav: FavoriteBrush) {
+        let preset = fav.preset
+        brush = preset
+        let range = preset.widthRange
+        width = min(range.upperBound, max(range.lowerBound, fav.width))
+        opacity = min(1.0, max(0.1, fav.opacity))
+        selectColor(fav.color)
+        showFeedback(preset.name)
+    }
+
+    func removeFavorite(_ id: UUID) {
+        favoriteBrushes.removeAll { $0.id == id }
+        persistFavorites()
+    }
+
+    private func loadFavorites() {
+        if let data = UserDefaults.standard.data(forKey: Self.favoritesKey),
+           let decoded = try? JSONDecoder().decode([FavoriteBrush].self, from: data),
+           !decoded.isEmpty {
+            favoriteBrushes = decoded
+            return
+        }
+        favoriteBrushes = [
+            FavoriteBrush(presetRaw: BrushPreset.ballpoint.rawValue, colorHex: "#1C1C1C", width: 2.2, opacity: 1.0),
+            FavoriteBrush(presetRaw: BrushPreset.fine.rawValue, colorHex: "#2563EB", width: 1.8, opacity: 1.0),
+            FavoriteBrush(presetRaw: BrushPreset.graphite.rawValue, colorHex: "#4B5563", width: 4.8, opacity: 0.9),
+            FavoriteBrush(presetRaw: BrushPreset.highlighter.rawValue, colorHex: "#F59E0B", width: 28.0, opacity: 0.38)
+        ]
+    }
+
+    private func persistFavorites() {
+        if let data = try? JSONEncoder().encode(favoriteBrushes) {
+            UserDefaults.standard.set(data, forKey: Self.favoritesKey)
+        }
     }
 
     func toggle(_ requested: Mode) {
-        mode = mode == requested ? .ink : requested
+        if mode == requested {
+            mode = .ink
+            selectedLassoIndices = []
+        } else {
+            mode = requested
+            if requested != .lasso {
+                selectedLassoIndices = []
+            }
+        }
+    }
+
+    func recolorLassoSelection(_ color: UIColor) {
+        guard let canvas, !selectedLassoIndices.isEmpty else { return }
+        let previous = canvas.drawing
+        var strokes = previous.strokes
+        var changed = false
+        for idx in selectedLassoIndices where idx >= 0 && idx < strokes.count {
+            let stroke = strokes[idx]
+            let alpha = stroke.ink.color.cgColor.alpha
+            let newInk = PKInk(stroke.ink.inkType, color: color.withAlphaComponent(alpha))
+            strokes[idx] = PKStroke(ink: newInk, path: stroke.path, transform: stroke.transform, mask: stroke.mask)
+            changed = true
+        }
+        guard changed else { return }
+        applyDrawingWithUndo(PKDrawing(strokes: strokes), previous: previous, on: canvas, actionName: "Cambiar color")
+        showFeedback("Color actualizado")
+    }
+
+    func moveLassoSelection(dx: CGFloat, dy: CGFloat) {
+        guard let canvas, !selectedLassoIndices.isEmpty, abs(dx) > 0.5 || abs(dy) > 0.5 else { return }
+        let previous = canvas.drawing
+        var strokes = previous.strokes
+        let translation = CGAffineTransform(translationX: dx, y: dy)
+        var changed = false
+        for idx in selectedLassoIndices where idx >= 0 && idx < strokes.count {
+            let stroke = strokes[idx]
+            strokes[idx] = PKStroke(
+                ink: stroke.ink,
+                path: stroke.path,
+                transform: stroke.transform.concatenating(translation),
+                mask: stroke.mask
+            )
+            changed = true
+        }
+        guard changed else { return }
+        applyDrawingWithUndo(PKDrawing(strokes: strokes), previous: previous, on: canvas, actionName: "Mover selección")
+    }
+
+    func duplicateLassoSelection() {
+        guard let canvas, !selectedLassoIndices.isEmpty else { return }
+        let previous = canvas.drawing
+        var strokes = previous.strokes
+        let offset = CGAffineTransform(translationX: 24, y: 24)
+        var newIndices: [Int] = []
+        for idx in selectedLassoIndices where idx >= 0 && idx < strokes.count {
+            let stroke = strokes[idx]
+            let copy = PKStroke(
+                ink: stroke.ink,
+                path: stroke.path,
+                transform: stroke.transform.concatenating(offset),
+                mask: stroke.mask
+            )
+            newIndices.append(strokes.count)
+            strokes.append(copy)
+        }
+        guard !newIndices.isEmpty else { return }
+        selectedLassoIndices = newIndices
+        applyDrawingWithUndo(PKDrawing(strokes: strokes), previous: previous, on: canvas, actionName: "Duplicar selección")
+        showFeedback("Duplicado")
+    }
+
+    func deleteLassoSelection() {
+        guard let canvas, !selectedLassoIndices.isEmpty else { return }
+        let previous = canvas.drawing
+        let indexSet = Set(selectedLassoIndices)
+        let remaining = previous.strokes.enumerated().compactMap { indexSet.contains($0.offset) ? nil : $0.element }
+        selectedLassoIndices = []
+        applyDrawingWithUndo(PKDrawing(strokes: remaining), previous: previous, on: canvas, actionName: "Eliminar selección")
+        showFeedback("Eliminado")
     }
 
     func resetZoom() {
         resetZoomTrigger += 1
     }
 
+    func recordHistoryStep(previous: PKDrawing, for layerID: UUID) {
+        var stack = undoStacks[layerID] ?? []
+        stack.append(previous)
+        if stack.count > Self.maxHistorySteps {
+            stack.removeFirst(stack.count - Self.maxHistorySteps)
+        }
+        undoStacks[layerID] = stack
+        redoStacks[layerID] = []
+        refreshHistory()
+    }
+
+    /// The Apple palette's undo button undid a change natively: keep our history in step
+    /// instead of recording the undo as a new change.
+    func noteNativeUndo(previous: PKDrawing, for layerID: UUID) {
+        if var stack = undoStacks[layerID], !stack.isEmpty {
+            stack.removeLast()
+            undoStacks[layerID] = stack
+        }
+        redoStacks[layerID, default: []].append(previous)
+        refreshHistory()
+    }
+
+    func noteNativeRedo(previous: PKDrawing, for layerID: UUID) {
+        if var stack = redoStacks[layerID], !stack.isEmpty {
+            stack.removeLast()
+            redoStacks[layerID] = stack
+        }
+        undoStacks[layerID, default: []].append(previous)
+        refreshHistory()
+    }
+
+    func clearHistory(for layerID: UUID) {
+        undoStacks[layerID] = []
+        redoStacks[layerID] = []
+        refreshHistory()
+    }
+
     func undo() {
-        guard canvas?.undoManager?.canUndo == true else { return }
-        canvas?.undoManager?.undo()
+        guard let canvas else { return }
+        if var stack = undoStacks[activeHistoryLayerID], let previous = stack.popLast() {
+            undoStacks[activeHistoryLayerID] = stack
+            var redoStack = redoStacks[activeHistoryLayerID] ?? []
+            redoStack.append(canvas.drawing)
+            redoStacks[activeHistoryLayerID] = redoStack
+
+            applyProgrammaticDrawing(previous, on: canvas)
+            refreshHistory()
+            showFeedback("Deshacer")
+            return
+        }
+        guard canvas.undoManager?.canUndo == true else { return }
+        canvas.undoManager?.undo()
         refreshHistory()
         showFeedback("Deshacer")
     }
 
     func redo() {
-        guard canvas?.undoManager?.canRedo == true else { return }
-        canvas?.undoManager?.redo()
+        guard let canvas else { return }
+        if var stack = redoStacks[activeHistoryLayerID], let next = stack.popLast() {
+            redoStacks[activeHistoryLayerID] = stack
+            var undoStack = undoStacks[activeHistoryLayerID] ?? []
+            undoStack.append(canvas.drawing)
+            undoStacks[activeHistoryLayerID] = undoStack
+
+            applyProgrammaticDrawing(next, on: canvas)
+            refreshHistory()
+            showFeedback("Rehacer")
+            return
+        }
+        guard canvas.undoManager?.canRedo == true else { return }
+        canvas.undoManager?.redo()
         refreshHistory()
         showFeedback("Rehacer")
+    }
+
+    private func applyProgrammaticDrawing(_ drawing: PKDrawing, on canvas: PKCanvasView) {
+        isApplyingProgrammaticDrawing = true
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        UIView.performWithoutAnimation {
+            // A fresh drawing, not the saved copy: PencilKit merges a drawing it already knows with
+            // its own (newer) version, which brought undone strokes back on the next stroke.
+            canvas.drawing = PKDrawing(strokes: drawing.strokes)
+        }
+        CATransaction.commit()
+        canvas.undoManager?.removeAllActions()
+        canvas.delegate?.canvasViewDrawingDidChange?(canvas)
+        isApplyingProgrammaticDrawing = false
     }
 
     func showFeedback(_ message: String) {
@@ -159,8 +404,10 @@ final class CanvasControls: ObservableObject {
     }
 
     func refreshHistory() {
-        let undo = canvas?.undoManager?.canUndo ?? false
-        let redo = canvas?.undoManager?.canRedo ?? false
+        let hasStackUndo = !(undoStacks[activeHistoryLayerID]?.isEmpty ?? true)
+        let hasStackRedo = !(redoStacks[activeHistoryLayerID]?.isEmpty ?? true)
+        let undo = hasStackUndo || (canvas?.undoManager?.canUndo ?? false)
+        let redo = hasStackRedo || (canvas?.undoManager?.canRedo ?? false)
         if canUndo != undo { canUndo = undo }
         if canRedo != redo { canRedo = redo }
     }
@@ -207,23 +454,14 @@ final class CanvasControls: ObservableObject {
         applyDrawingWithUndo(PKDrawing(), previous: canvas.drawing, on: canvas, actionName: "Limpiar capa")
     }
 
-    private func applyDrawingWithUndo(
+    func applyDrawingWithUndo(
         _ next: PKDrawing,
         previous: PKDrawing,
         on canvas: PKCanvasView,
         actionName: String
     ) {
-        canvas.drawing = next
-        canvas.undoManager?.registerUndo(withTarget: canvas) { [weak self] target in
-            let current = target.drawing
-            target.drawing = previous
-            target.delegate?.canvasViewDrawingDidChange?(target)
-            target.undoManager?.registerUndo(withTarget: target) { redoTarget in
-                self?.applyDrawingWithUndo(current, previous: previous, on: redoTarget, actionName: actionName)
-            }
-        }
-        canvas.undoManager?.setActionName(actionName)
-        canvas.delegate?.canvasViewDrawingDidChange?(canvas)
+        recordHistoryStep(previous: previous, for: activeHistoryLayerID)
+        applyProgrammaticDrawing(next, on: canvas)
         refreshHistory()
     }
 

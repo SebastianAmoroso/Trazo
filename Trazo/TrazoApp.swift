@@ -17,8 +17,7 @@ struct TrazoApp: App {
 
 private struct LibraryView: View {
     @ObservedObject var store: NotebookStore
-    @State private var selection: UUID?
-    @State private var showingLibrary = false
+    @State private var navigationPath: [UUID] = []
     @State private var searchText = ""
     @State private var selectedFolder: String? = nil
     @State private var notebookPendingDeletion: Notebook?
@@ -26,6 +25,15 @@ private struct LibraryView: View {
     @State private var draftFolder = ""
     @State private var draftTags = ""
     @Environment(\.scenePhase) private var scenePhase
+
+    private func matchesNotes(_ notebook: Notebook, query: String) -> Bool {
+        if notebook.textNotes?.contains(where: { $0.text.localizedCaseInsensitiveContains(query) }) == true {
+            return true
+        }
+        return notebook.pages?.contains(where: { page in
+            page.textNotes.contains(where: { $0.text.localizedCaseInsensitiveContains(query) })
+        }) ?? false
+    }
 
     private var filteredNotebooks: [Notebook] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -37,7 +45,7 @@ private struct LibraryView: View {
             let inTitle = notebook.title.localizedCaseInsensitiveContains(query)
             let inFolder = notebook.folder?.localizedCaseInsensitiveContains(query) ?? false
             let inTags = notebook.tags?.contains(where: { $0.localizedCaseInsensitiveContains(query) }) ?? false
-            return inTitle || inFolder || inTags
+            return inTitle || inFolder || inTags || matchesNotes(notebook, query: query)
         }
     }
 
@@ -49,28 +57,41 @@ private struct LibraryView: View {
         filteredNotebooks.filter { $0.isPinned != true }
     }
 
+    private var gridColumns: [GridItem] {
+        if TrazoDevice.isPhone {
+            return [
+                GridItem(.flexible(), spacing: 14),
+                GridItem(.flexible(), spacing: 14)
+            ]
+        }
+        return [
+            GridItem(.adaptive(minimum: 165, maximum: 220), spacing: 18)
+        ]
+    }
+
     var body: some View {
-        NavigationStack {
-            detail
+        NavigationStack(path: $navigationPath) {
+            homeContent
+                .background { TrazoGlassBackdrop() }
+                .navigationTitle("Trazo")
+                .trazoNavigationBar()
+                .searchable(text: $searchText, prompt: "Buscar cuadernos, carpetas o etiquetas")
                 .toolbar {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button {
-                            showingLibrary.toggle()
-                        } label: {
-                            Label("Cuadernos", systemImage: showingLibrary ? "books.vertical.fill" : "books.vertical")
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(action: addNotebook) {
+                            Label("Nuevo cuaderno", systemImage: "plus")
                                 .trazoToolbarIcon()
                         }
-                        .accessibilityAddTraits(showingLibrary ? .isSelected : [])
-                        .popover(isPresented: $showingLibrary, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                            FloatingLibraryPanel(
-                                canCreate: store.libraryError == nil,
-                                onCreate: addNotebook,
-                                onClose: { showingLibrary = false }
-                            ) {
-                                libraryContent
-                            }
-                            .trazoAnchoredPopover()
-                        }
+                        .disabled(store.libraryError != nil)
+                    }
+                }
+                .navigationDestination(for: UUID.self) { notebookID in
+                    if let notebook = store.notebooks.first(where: { $0.id == notebookID }) {
+                        NotebookView(notebook: notebook, store: store)
+                            .id(notebook.id)
+                    } else {
+                        NotebookPlaceholder(title: "Cuaderno no encontrado", icon: "doc.questionmark")
+                            .background { TrazoGlassBackdrop() }
                     }
                 }
         }
@@ -80,88 +101,6 @@ private struct LibraryView: View {
                 store.flushDrawings()
             }
         }
-    }
-
-    @ViewBuilder
-    private var libraryContent: some View {
-        if let error = store.libraryError {
-            NotebookPlaceholder(title: "Biblioteca", icon: "exclamationmark.triangle", message: error,
-                                retry: store.reloadLibrary)
-                .frame(minHeight: 150)
-        } else if store.notebooks.isEmpty {
-            NotebookPlaceholder(title: "Sin cuadernos", icon: "books.vertical", message: "Crea uno con el botón +.")
-                .frame(minHeight: 136)
-        } else {
-            TextField("Buscar cuadernos, carpetas o etiquetas", text: $searchText)
-                .textFieldStyle(.roundedBorder)
-            if !store.allFolders.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        folderChip(title: "Todas", isSelected: selectedFolder == nil) {
-                            selectedFolder = nil
-                        }
-                        ForEach(store.allFolders, id: \.self) { folder in
-                            folderChip(title: folder, isSelected: selectedFolder == folder) {
-                                selectedFolder = selectedFolder == folder ? nil : folder
-                            }
-                        }
-                    }
-                }
-            }
-            if filteredNotebooks.isEmpty {
-                NotebookPlaceholder(title: "Sin resultados", icon: "magnifyingglass")
-                    .frame(minHeight: 125)
-            } else {
-                notebookList
-            }
-        }
-    }
-
-    private func folderChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption2.weight(isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? TrazoTheme.accentColor : .secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    isSelected ? TrazoTheme.accentColor.opacity(0.14) : Color.primary.opacity(0.06),
-                    in: Capsule()
-                )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private static let rowHeight: CGFloat = 76
-    private static let headerHeight: CGFloat = 26
-    private static let maxListHeight: CGFloat = 340
-
-    /// A `List` (not a stack) so the swipe actions on each row actually work.
-    private var notebookList: some View {
-        let showsHeaders = !pinnedNotebooks.isEmpty
-        let contentHeight = CGFloat(filteredNotebooks.count) * Self.rowHeight
-            + (showsHeaders ? Self.headerHeight * (unpinnedNotebooks.isEmpty ? 1 : 2) : 0)
-        return List {
-            if !pinnedNotebooks.isEmpty {
-                listHeader("Fijados")
-                ForEach(pinnedNotebooks) { notebook in
-                    notebookRow(notebook)
-                }
-            }
-            if !unpinnedNotebooks.isEmpty {
-                if showsHeaders {
-                    listHeader("Cuadernos")
-                }
-                ForEach(unpinnedNotebooks) { notebook in
-                    notebookRow(notebook)
-                }
-            }
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .environment(\.defaultMinListRowHeight, 0)
-        .scrollDisabled(contentHeight <= Self.maxListHeight)
-        .frame(height: min(contentHeight, Self.maxListHeight))
         .alert(
             "¿Eliminar «\(notebookPendingDeletion?.title ?? "")»?",
             isPresented: Binding(
@@ -172,116 +111,11 @@ private struct LibraryView: View {
         ) { notebook in
             Button("Cancelar", role: .cancel) {}
             Button("Eliminar", role: .destructive) {
-                if selection == notebook.id { selection = nil }
+                navigationPath.removeAll { $0 == notebook.id }
                 store.deleteNotebook(notebook.id)
             }
         } message: { _ in
             Text("Se borrarán todas sus páginas y capas. Esta acción no se puede deshacer.")
-        }
-    }
-
-    private func listHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-            .frame(height: Self.headerHeight, alignment: .bottomLeading)
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-    }
-
-    private func addNotebook() {
-        if let notebook = store.createNotebook() {
-            openNotebook(notebook)
-        }
-    }
-
-    private func openNotebook(_ notebook: Notebook) {
-        selection = notebook.id
-        showingLibrary = false
-    }
-
-    @ViewBuilder
-    private func notebookRow(_ notebook: Notebook) -> some View {
-        let pattern = (notebook.paperSettings ?? .default).pattern
-        Button {
-            openNotebook(notebook)
-        } label: {
-            HStack(spacing: 10) {
-                NotebookThumbnail(notebook: notebook, store: store)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        if notebook.isPinned == true {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2)
-                                .foregroundStyle(TrazoTheme.accentColor)
-                        }
-                        Text(notebook.title)
-                            .font(.body)
-                            .lineLimit(1)
-                    }
-                    HStack(spacing: 6) {
-                        Text(pattern.title)
-                        if let updatedAt = notebook.updatedAt {
-                            Text("·")
-                            Text(updatedAt, style: .relative)
-                        }
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                }
-            }
-            .trazoLibraryRow()
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selection == notebook.id ? .isSelected : [])
-        .frame(height: Self.rowHeight - 6)
-        .listRowInsets(EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                notebookPendingDeletion = notebook
-            } label: {
-                Label("Eliminar", systemImage: "trash")
-            }
-        }
-        .swipeActions(edge: .leading) {
-            Button {
-                store.togglePin(notebook.id)
-            } label: {
-                Label(notebook.isPinned == true ? "Desfijar" : "Fijar", systemImage: notebook.isPinned == true ? "pin.slash" : "pin")
-            }
-            .tint(TrazoTheme.accentColor)
-        }
-        .contextMenu {
-            Button {
-                store.togglePin(notebook.id)
-            } label: {
-                Label(notebook.isPinned == true ? "Desfijar" : "Fijar", systemImage: notebook.isPinned == true ? "pin.slash" : "pin")
-            }
-            Button {
-                if let copy = store.duplicateNotebook(notebook.id) {
-                    openNotebook(copy)
-                }
-            } label: {
-                Label("Duplicar", systemImage: "plus.square.on.square")
-            }
-            Button {
-                draftFolder = notebook.folder ?? ""
-                draftTags = (notebook.tags ?? []).joined(separator: ", ")
-                organizationNotebook = notebook
-            } label: {
-                Label("Carpeta y etiquetas", systemImage: "folder")
-            }
-            Divider()
-            Button(role: .destructive) {
-                notebookPendingDeletion = notebook
-            } label: {
-                Label("Eliminar", systemImage: "trash")
-            }
         }
         .alert("Carpeta y etiquetas", isPresented: Binding(
             get: { organizationNotebook != nil },
@@ -302,22 +136,211 @@ private struct LibraryView: View {
     }
 
     @ViewBuilder
-    private var detail: some View {
-        if let notebook = store.notebooks.first(where: { $0.id == selection }) {
-            NotebookView(notebook: notebook, store: store)
-                .id(notebook.id)
-        } else {
-            VStack(spacing: 14) {
-                NotebookPlaceholder(title: "Selecciona un cuaderno", icon: "pencil.and.outline")
+    private var homeContent: some View {
+        if let error = store.libraryError {
+            NotebookPlaceholder(title: "Biblioteca", icon: "exclamationmark.triangle", message: error,
+                                retry: store.reloadLibrary)
+        } else if store.notebooks.isEmpty {
+            VStack(spacing: 16) {
+                NotebookPlaceholder(title: "Sin cuadernos", icon: "books.vertical", message: "Crea uno con el botón +.")
                     .fixedSize(horizontal: false, vertical: true)
-
-                Button("Abrir biblioteca") { showingLibrary = true }
+                Button("Nuevo cuaderno", action: addNotebook)
                     .buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { TrazoGlassBackdrop() }
-            .navigationTitle("Trazo")
-            .trazoNavigationBar()
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if !store.allFolders.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                folderChip(title: "Todas", isSelected: selectedFolder == nil) {
+                                    selectedFolder = nil
+                                }
+                                ForEach(store.allFolders, id: \.self) { folder in
+                                    folderChip(title: folder, isSelected: selectedFolder == folder) {
+                                        selectedFolder = selectedFolder == folder ? nil : folder
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                        }
+                    }
+
+                    if filteredNotebooks.isEmpty {
+                        NotebookPlaceholder(title: "Sin resultados", icon: "magnifyingglass",
+                                            message: "Prueba con otro término de búsqueda.")
+                            .frame(maxWidth: .infinity, minHeight: 260)
+                    } else {
+                        if !pinnedNotebooks.isEmpty {
+                            notebookSection(title: "Fijados", notebooks: pinnedNotebooks)
+                        }
+                        if !unpinnedNotebooks.isEmpty {
+                            notebookSection(title: pinnedNotebooks.isEmpty ? nil : "Cuadernos", notebooks: unpinnedNotebooks)
+                        }
+                    }
+                }
+                .padding(.vertical, 16)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func notebookSection(title: String?, notebooks: [Notebook]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let title {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, TrazoDevice.isPhone ? 16 : 20)
+            }
+            LazyVGrid(columns: gridColumns, spacing: TrazoDevice.isPhone ? 14 : 18) {
+                ForEach(notebooks) { notebook in
+                    notebookCard(notebook)
+                }
+            }
+            .padding(.horizontal, TrazoDevice.isPhone ? 16 : 20)
+        }
+    }
+
+    private func folderChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? TrazoTheme.accentColor : .secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    isSelected ? TrazoTheme.accentColor.opacity(0.14) : Color.primary.opacity(0.06),
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func addNotebook() {
+        if let notebook = store.createNotebook() {
+            openNotebook(notebook)
+        }
+    }
+
+    private func openNotebook(_ notebook: Notebook) {
+        navigationPath = [notebook.id]
+    }
+
+    @ViewBuilder
+    private func notebookCard(_ notebook: Notebook) -> some View {
+        let pattern = (notebook.paperSettings ?? .default).pattern
+        Button {
+            openNotebook(notebook)
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                NotebookThumbnail(notebook: notebook, store: store, cornerRadius: 12)
+                    .aspectRatio(0.76, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .topTrailing) {
+                        if notebook.isPinned == true {
+                            Image(systemName: "pin.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(6)
+                                .background(TrazoTheme.accentColor, in: Circle())
+                                .padding(8)
+                        }
+                    }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(notebook.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    HStack(spacing: 5) {
+                        Text(pattern.title)
+                        if let pageCount = notebook.pages?.count, pageCount > 1 {
+                            Text("· \(pageCount) pág.")
+                        }
+                        if let updatedAt = notebook.updatedAt {
+                            Text("·")
+                            Text(updatedAt, style: .relative)
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                    if let folder = notebook.folder, !folder.isEmpty {
+                        Label(folder, systemImage: "folder")
+                            .font(.caption2)
+                            .foregroundStyle(TrazoTheme.accentColor)
+                            .lineLimit(1)
+                    }
+                    let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmedQuery.isEmpty,
+                       !notebook.title.localizedCaseInsensitiveContains(trimmedQuery),
+                       matchesNotes(notebook, query: trimmedQuery) {
+                        Label("En notas de texto", systemImage: "text.magnifyingglass")
+                            .font(.caption2)
+                            .foregroundStyle(TrazoTheme.accentColor)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            .padding(10)
+            .trazoGlass(RoundedRectangle(cornerRadius: 18), surface: .row)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                store.togglePin(notebook.id)
+            } label: {
+                Label(notebook.isPinned == true ? "Desfijar" : "Fijar", systemImage: notebook.isPinned == true ? "pin.slash" : "pin")
+            }
+            Button {
+                if let copy = store.duplicateNotebook(notebook.id) {
+                    openNotebook(copy)
+                }
+            } label: {
+                Label("Duplicar", systemImage: "plus.square.on.square")
+            }
+            Button {
+                draftFolder = notebook.folder ?? ""
+                draftTags = (notebook.tags ?? []).joined(separator: ", ")
+                organizationNotebook = notebook
+            } label: {
+                Label("Carpeta y etiquetas", systemImage: "folder")
+            }
+            Menu {
+                Button {
+                    store.setCover(nil, for: notebook.id)
+                } label: {
+                    Label("Vista previa del cuaderno", systemImage: notebook.coverColorHex == nil ? "checkmark" : "doc.richtext")
+                }
+                Divider()
+                ForEach([
+                    ("Ámbar", "#B45309"),
+                    ("Terracota", "#9A3412"),
+                    ("Pizarra", "#334155"),
+                    ("Bosque", "#1E3A2F"),
+                    ("Borgoña", "#7F1D1D"),
+                    ("Grafito", "#27272A")
+                ], id: \.1) { name, hex in
+                    Button {
+                        store.setCover(hex, for: notebook.id)
+                    } label: {
+                        Label(name, systemImage: notebook.coverColorHex == hex ? "checkmark" : "book.closed.fill")
+                    }
+                }
+            } label: {
+                Label("Portada", systemImage: "book.closed")
+            }
+            Divider()
+            Button(role: .destructive) {
+                notebookPendingDeletion = notebook
+            } label: {
+                Label("Eliminar", systemImage: "trash")
+            }
         }
     }
 }
@@ -333,6 +356,7 @@ private struct NotebookView: View {
     @State private var activeLayerID: UUID = UUID()
     @State private var textNotes: [CanvasTextNote] = []
     @State private var mediaItems: [CanvasMediaItem] = []
+    @State private var studyTapes: [StudyTapeItem] = []
     @State private var isLoaded = false
     @State private var loadingError: String?
 
@@ -350,17 +374,32 @@ private struct NotebookView: View {
     @State private var exportError: String?
     @State private var draftTitle = ""
     @State private var viewportOffset: CGPoint = .zero
+    @State private var canvasReload = CanvasReload()
+    @State private var showingCanvasSettings = false
+    @State private var focusMode = false
 
     @StateObject private var controls = CanvasControls()
     @AppStorage("drawWithFinger") private var drawWithFinger = true
 
     private var currentPaper: Paper { notebook.paper ?? .white }
     private var currentSettings: PaperSettings { notebook.paperSettings ?? .default }
+    private var canvasMode: CanvasLayoutMode { notebook.canvasMode ?? .sheet }
+
+    private var canvasLayout: CanvasLayout {
+        let content = CanvasContent.bounds(drawings: drawings.values, notes: textNotes, media: mediaItems)
+        return CanvasLayout(
+            mode: canvasMode,
+            contentExtent: content.isNull ? .zero : CGSize(width: max(0, content.maxX), height: max(0, content.maxY))
+        )
+    }
 
     var body: some View {
         Group {
             if isLoaded {
                 VStack(spacing: 0) {
+                    if TrazoDevice.isPhone && !focusMode {
+                        iPhoneControlBar
+                    }
                     if let error = store.saveError ?? store.libraryError {
                         HStack {
                             Text(error)
@@ -395,7 +434,9 @@ private struct NotebookView: View {
                             viewportChanged: { offset, _ in
                                 viewportOffset = offset
                             },
-                            onCanvasTap: handleCanvasTap
+                            onCanvasTap: handleCanvasTap,
+                            layout: canvasLayout,
+                            reload: canvasReload
                         )
                         .overlay {
                             if !mediaItems.isEmpty {
@@ -420,6 +461,24 @@ private struct NotebookView: View {
                                     onCommit: {
                                         store.setTextNotes(textNotes, for: notebook.id, pageID: activePageID)
                                     }
+                                )
+                            }
+                            if !studyTapes.isEmpty {
+                                StudyTapeOverlay(
+                                    tapes: $studyTapes,
+                                    contentOffset: viewportOffset,
+                                    zoomScale: controls.zoomScale,
+                                    onCommit: {
+                                        store.setStudyTapes(studyTapes, for: notebook.id, pageID: activePageID)
+                                    }
+                                )
+                            }
+                            if controls.mode == .lasso {
+                                LassoOverlay(
+                                    controls: controls,
+                                    activeDrawing: drawings[activeLayerID] ?? PKDrawing(),
+                                    contentOffset: viewportOffset,
+                                    zoomScale: controls.zoomScale
                                 )
                             }
                         }
@@ -471,16 +530,32 @@ private struct NotebookView: View {
                             .accessibilityValue(active.name)
                         }
                     }
-                    .overlay(alignment: .trailing) {
-                        if showingBrushPanel {
-                            BrushAdjustments(controls: controls)
-                                .padding(.trailing, 10)
+                    .overlay {
+                        if showingBrushPanel && !focusMode {
+                            MovableBrushAdjustments(controls: controls)
                         }
                     }
                     .overlay(alignment: .bottom) {
-                        if showingBrushPanel {
+                        if showingBrushPanel && !focusMode {
                             BrushPanel(controls: controls)
                                 .padding(.bottom, 12)
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if focusMode {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    focusMode = false
+                                }
+                            } label: {
+                                Label("Salir de enfoque", systemImage: "arrow.down.right.and.arrow.up.left")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .trazoGlass(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(14)
                         }
                     }
                 }
@@ -495,6 +570,7 @@ private struct NotebookView: View {
         .trazoNavigationBar()
         .navigationTitle(notebook.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(focusMode ? .hidden : .visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button {
@@ -518,7 +594,12 @@ private struct NotebookView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if isLoaded {
-                    editorButtons
+                    if TrazoDevice.isPhone {
+                        applePaletteButton
+                        moreActionsMenu
+                    } else {
+                        editorButtons
+                    }
                 }
             }
         }
@@ -543,6 +624,25 @@ private struct NotebookView: View {
                 ShareSheet(items: shareItems)
             }
         }
+        .sheet(isPresented: $showingCanvasSettings) {
+            CanvasSettingsView(
+                mode: Binding(
+                    get: { canvasMode },
+                    set: { store.setCanvasMode($0, for: notebook.id) }
+                ),
+                drawWithFinger: $drawWithFinger,
+                pageCount: pages.count,
+                onAddPage: {
+                    if let newPage = store.addPage(for: notebook.id) {
+                        pages = store.pages(for: notebook.id)
+                        switchToPage(newPage.id)
+                    }
+                }
+            )
+        }
+        .onChange(of: canvasMode) { newMode in
+            alignActivePage(mode: newMode, scroll: true)
+        }
         .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItem, matching: .images)
         .onChange(of: selectedPhotoItem) { newItem in
             guard let newItem else { return }
@@ -552,7 +652,8 @@ private struct NotebookView: View {
                    let filename = store.saveMediaImage(image) {
                     let ratio = image.size.height / max(1, image.size.width)
                     let width: Double = 360
-                    let item = CanvasMediaItem(filename: filename, width: width, height: width * ratio)
+                    let spot = visibleCanvasPoint(dx: 80, dy: 100)
+                    let item = CanvasMediaItem(filename: filename, x: spot.x, y: spot.y, width: width, height: width * ratio)
                     mediaItems.append(item)
                     store.setMediaItems(mediaItems, for: notebook.id, pageID: activePageID)
                 }
@@ -566,7 +667,8 @@ private struct NotebookView: View {
                 guard let filename = store.saveMediaImage(image) else { continue }
                 let ratio = image.size.height / max(1, image.size.width)
                 let width: Double = 700
-                let item = CanvasMediaItem(filename: filename, x: 70, y: 70, width: width, height: width * ratio)
+                let spot = visibleCanvasPoint(dx: 70, dy: 70)
+                let item = CanvasMediaItem(filename: filename, x: spot.x, y: spot.y, width: width, height: width * ratio)
                 if idx == 0 {
                     mediaItems.append(item)
                     store.setMediaItems(mediaItems, for: notebook.id, pageID: activePageID)
@@ -584,10 +686,46 @@ private struct NotebookView: View {
     }
 
     @ViewBuilder
+    private var iPhoneControlBar: some View {
+        HStack(spacing: 0) {
+            brushLibraryButton
+                .frame(maxWidth: .infinity)
+            paperButton
+                .frame(maxWidth: .infinity)
+            layersButton
+                .frame(maxWidth: .infinity)
+            pagesButton
+                .frame(maxWidth: .infinity)
+            colorsButton
+                .frame(maxWidth: .infinity)
+        }
+        .labelStyle(.iconOnly)
+        .font(.system(size: 16, weight: .medium))
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .trazoGlass(Capsule(), surface: .control)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
     private var editorButtons: some View {
+        brushLibraryButton
+        paperButton
+        layersButton
+        pagesButton
+        colorsButton
+        moreActionsMenu
+        applePaletteButton
+    }
+
+    @ViewBuilder
+    private var brushLibraryButton: some View {
         Button {
             showingPaper = false
             showingLayers = false
+            showingPages = false
             showingColors = false
             showingBrushLibrary.toggle()
         } label: {
@@ -603,10 +741,14 @@ private struct NotebookView: View {
             }
             .trazoAnchoredPopover()
         }
+    }
 
+    @ViewBuilder
+    private var paperButton: some View {
         Button {
             showingBrushLibrary = false
             showingLayers = false
+            showingPages = false
             showingColors = false
             showingPaper.toggle()
         } label: {
@@ -619,16 +761,41 @@ private struct NotebookView: View {
                 paper: currentPaper,
                 settings: currentSettings,
                 drawWithFinger: $drawWithFinger,
-                onSelectPaper: { store.setPaper($0, for: notebook.id) },
+                onSelectPaper: { newPaper in
+                    let oldPaper = currentPaper
+                    store.setPaper(newPaper, for: notebook.id)
+                    if oldPaper.isDark != newPaper.isDark {
+                        for (id, drawing) in drawings {
+                            drawings[id] = Paper.adaptDrawing(drawing, from: oldPaper, to: newPaper)
+                        }
+                        let fromHex = oldPaper.isDark ? "#FFFFFF" : "#1C1C1E"
+                        let toHex = newPaper.isDark ? "#FFFFFF" : "#1C1C1E"
+                        textNotes = textNotes.map { note in
+                            var copy = note
+                            if copy.colorHex.caseInsensitiveCompare(fromHex) == .orderedSame {
+                                copy.colorHex = toHex
+                            }
+                            return copy
+                        }
+                        if let adaptedInk = Paper.adaptedInkColor(controls.inkColor, from: oldPaper, to: newPaper) {
+                            controls.selectColor(adaptedInk)
+                        }
+                        canvasReload.token += 1
+                    }
+                },
                 onUpdateSettings: { store.setPaperSettings($0, for: notebook.id) },
                 onClose: { showingPaper = false }
             )
             .trazoAnchoredPopover()
         }
+    }
 
+    @ViewBuilder
+    private var layersButton: some View {
         Button {
             showingPaper = false
             showingBrushLibrary = false
+            showingPages = false
             showingColors = false
             showingLayers.toggle()
         } label: {
@@ -666,7 +833,10 @@ private struct NotebookView: View {
         .onChange(of: activeLayerID) { newID in
             store.queuePageLayerMetadata(layers, activeLayerID: newID, for: notebook.id, pageID: activePageID)
         }
+    }
 
+    @ViewBuilder
+    private var pagesButton: some View {
         Button {
             showingPaper = false
             showingBrushLibrary = false
@@ -679,6 +849,10 @@ private struct NotebookView: View {
         }
         .popover(isPresented: $showingPages, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             PageBarView(
+                notebookID: notebook.id,
+                paper: currentPaper,
+                pattern: currentSettings.pattern,
+                store: store,
                 pages: pages,
                 activePageID: activePageID,
                 onSelect: { switchToPage($0) },
@@ -694,6 +868,14 @@ private struct NotebookView: View {
                         switchToPage(copy.id)
                     }
                 },
+                onToggleBookmark: { pageID in
+                    store.togglePageBookmark(pageID, for: notebook.id)
+                    pages = store.pages(for: notebook.id)
+                },
+                onMove: { pageID, direction in
+                    store.movePage(pageID, direction: direction, for: notebook.id)
+                    pages = store.pages(for: notebook.id)
+                },
                 onDelete: { pageID in
                     store.deletePage(pageID, for: notebook.id)
                     pages = store.pages(for: notebook.id)
@@ -705,11 +887,15 @@ private struct NotebookView: View {
             )
             .trazoAnchoredPopover()
         }
+    }
 
+    @ViewBuilder
+    private var colorsButton: some View {
         Button {
             showingPaper = false
             showingBrushLibrary = false
             showingLayers = false
+            showingPages = false
             showingColors.toggle()
         } label: {
             Circle()
@@ -727,18 +913,31 @@ private struct NotebookView: View {
             }
             .trazoAnchoredPopover()
         }
+    }
 
+    @ViewBuilder
+    private var moreActionsMenu: some View {
         Menu {
             Button {
+                let spot = visibleCanvasPoint(dx: 120, dy: 140)
                 let note = CanvasTextNote(
-                    x: max(40, (viewportOffset.x + 120) / max(0.5, controls.zoomScale)),
-                    y: max(60, (viewportOffset.y + 140) / max(0.5, controls.zoomScale)),
+                    x: max(40, spot.x),
+                    y: max(60, spot.y),
                     colorHex: currentPaper.isDark ? "#FFFFFF" : "#1C1C1E"
                 )
                 textNotes.append(note)
                 store.setTextNotes(textNotes, for: notebook.id, pageID: activePageID)
             } label: {
                 Label("Agregar nota de texto", systemImage: "text.bubble")
+            }
+
+            Button {
+                let spot = visibleCanvasPoint(dx: 140, dy: 180)
+                let tape = StudyTapeItem(x: max(40, spot.x), y: max(60, spot.y))
+                studyTapes.append(tape)
+                store.setStudyTapes(studyTapes, for: notebook.id, pageID: activePageID)
+            } label: {
+                Label("Agregar cinta de estudio", systemImage: "eye.slash")
             }
 
             Button {
@@ -757,6 +956,14 @@ private struct NotebookView: View {
                 controls.toggle(.laser)
             } label: {
                 Label(controls.mode == .laser ? "Desactivar puntero láser" : "Puntero láser", systemImage: "wand.and.rays")
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    focusMode.toggle()
+                }
+            } label: {
+                Label(focusMode ? "Salir de enfoque" : "Modo enfoque", systemImage: "arrow.up.left.and.arrow.down.right")
             }
 
             Menu {
@@ -791,7 +998,10 @@ private struct NotebookView: View {
                     settings: currentSettings,
                     layers: layers,
                     drawings: drawings,
-                    textNotes: textNotes
+                    textNotes: textNotes,
+                    mediaItems: mediaItems,
+                    loadMedia: store.loadMediaImage,
+                    region: currentExportRect
                 )
                 shareItems = [image]
             } label: {
@@ -800,11 +1010,10 @@ private struct NotebookView: View {
 
             Button {
                 let pdfData = ExportHelper.renderPDF(
+                    pages: exportPages(),
                     paper: currentPaper,
                     settings: currentSettings,
-                    layers: layers,
-                    drawings: drawings,
-                    textNotes: textNotes
+                    loadMedia: store.loadMediaImage
                 )
                 do {
                     shareItems = [try ExportHelper.writePDF(pdfData, title: notebook.title)]
@@ -822,11 +1031,22 @@ private struct NotebookView: View {
                     Label("Restablecer zoom (100%)", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
                 }
             }
+
+            Divider()
+
+            Button {
+                showingCanvasSettings = true
+            } label: {
+                Label("Configuración del lienzo", systemImage: "slider.horizontal.3")
+            }
         } label: {
             Label("Más acciones", systemImage: "ellipsis.circle")
                 .trazoToolbarIcon()
         }
+    }
 
+    @ViewBuilder
+    private var applePaletteButton: some View {
         #if !targetEnvironment(macCatalyst)
         Button {
             if showingBrushPanel {
@@ -884,6 +1104,7 @@ private struct NotebookView: View {
 
     private func switchToPage(_ pageID: UUID) {
         do {
+            controls.selectedLassoIndices = []
             store.setActivePage(pageID, for: notebook.id)
             activePageID = pageID
             let state = try store.pageLayerState(for: notebook.id, pageID: pageID)
@@ -893,40 +1114,148 @@ private struct NotebookView: View {
             let page = pages.first(where: { $0.id == pageID })
             textNotes = page?.textNotes ?? []
             mediaItems = page?.mediaItems ?? []
+            studyTapes = page?.studyTapes ?? []
             isLoaded = true
             loadingError = nil
+            alignActivePage(scroll: true)
         } catch {
             loadingError = error.localizedDescription
         }
     }
 
+    /// Moves the page's content to where the current canvas mode keeps it (the infinite canvas
+    /// keeps content far from the edges so there is room in every direction), then reloads the canvas.
+    private func alignActivePage(mode: CanvasLayoutMode? = nil, scroll: Bool) {
+        let mode = mode ?? canvasMode
+        let current = pages.first(where: { $0.id == activePageID })?.contentOrigin ?? .zero
+        let target = mode == .infinite ? CanvasLayout.infiniteOrigin : .zero
+        var contentBounds = CanvasContent.bounds(drawings: drawings.values, notes: textNotes, media: mediaItems)
+
+        if current != target {
+            let shift = CanvasContent.shift(from: current, to: mode, contentBounds: contentBounds)
+            if shift.dx != 0 || shift.dy != 0 {
+                let move = CGAffineTransform(translationX: shift.dx, y: shift.dy)
+                for layer in layers {
+                    guard let drawing = drawings[layer.id], !drawing.strokes.isEmpty else { continue }
+                    let moved = drawing.transformed(using: move)
+                    drawings[layer.id] = moved
+                    store.queuePageLayerDrawing(moved, layerID: layer.id, layers: layers, for: notebook.id, pageID: activePageID)
+                }
+                if !textNotes.isEmpty {
+                    for i in textNotes.indices {
+                        textNotes[i].x += shift.dx
+                        textNotes[i].y += shift.dy
+                    }
+                    store.setTextNotes(textNotes, for: notebook.id, pageID: activePageID)
+                }
+                if !mediaItems.isEmpty {
+                    for i in mediaItems.indices {
+                        mediaItems[i].x += shift.dx
+                        mediaItems[i].y += shift.dy
+                    }
+                    store.setMediaItems(mediaItems, for: notebook.id, pageID: activePageID)
+                }
+                if !contentBounds.isNull { contentBounds = contentBounds.applying(move) }
+            }
+            store.setContentOrigin(target, pageID: activePageID, for: notebook.id)
+            pages = store.pages(for: notebook.id)
+        }
+
+        var scrollTarget: CGPoint? = nil
+        if scroll {
+            if mode == .infinite {
+                scrollTarget = contentBounds.isNull
+                    ? target
+                    : CGPoint(x: contentBounds.minX - 60, y: contentBounds.minY - 60)
+            } else {
+                scrollTarget = CGPoint(x: -10_000, y: -10_000) // clamped to the top-left
+            }
+        }
+        canvasReload = CanvasReload(token: canvasReload.token + 1, scrollTo: scrollTarget)
+    }
+
+    /// A point on the canvas near the top-left of what is on screen.
+    private func visibleCanvasPoint(dx: CGFloat, dy: CGFloat) -> CGPoint {
+        let zoom = max(0.5, controls.zoomScale)
+        return CGPoint(x: max(0, (viewportOffset.x + dx) / zoom), y: max(0, (viewportOffset.y + dy) / zoom))
+    }
+
+    private var currentExportRect: CGRect {
+        ExportHelper.exportRect(layout: canvasLayout, layers: layers, drawings: drawings,
+                                textNotes: textNotes, mediaItems: mediaItems)
+    }
+
+    /// In page mode the PDF has every page of the notebook; otherwise only the page on screen.
+    private func exportPages() -> [ExportHelper.PageContent] {
+        let current = ExportHelper.PageContent(
+            layers: layers,
+            drawings: drawings,
+            textNotes: textNotes,
+            mediaItems: mediaItems,
+            region: currentExportRect
+        )
+        guard canvasMode == .pages, pages.count > 1 else { return [current] }
+        return pages.compactMap { page in
+            if page.id == activePageID { return current }
+            guard let state = try? store.pageLayerState(for: notebook.id, pageID: page.id) else { return nil }
+            let origin = page.contentOrigin ?? .zero
+            return ExportHelper.PageContent(
+                layers: state.layers,
+                drawings: state.drawings,
+                textNotes: page.textNotes,
+                mediaItems: page.mediaItems,
+                region: CGRect(origin: origin, size: CanvasLayout.pageSize)
+            )
+        }
+    }
+
     private func handleCanvasTap(at point: CGPoint) {
         if controls.mode == .eyedropper {
+            // Render only a few points around the tap.
+            let region = CGRect(x: floor(point.x) - 2, y: floor(point.y) - 2, width: 4, height: 4)
             let composite = ExportHelper.renderImage(
                 paper: currentPaper,
                 settings: currentSettings,
                 layers: layers,
                 drawings: drawings,
-                textNotes: textNotes
+                textNotes: textNotes,
+                mediaItems: mediaItems,
+                loadMedia: store.loadMediaImage,
+                region: region
             )
-            if let sampled = CanvasColorSampler.sampleColor(at: point, in: composite) {
+            let local = CGPoint(x: point.x - region.minX, y: point.y - region.minY)
+            if let sampled = CanvasColorSampler.sampleColor(at: local, in: composite) {
                 controls.selectColor(sampled)
                 controls.showFeedback("Color tomado")
             }
         } else if controls.mode == .fill {
-            let activeDrawing = drawings[activeLayerID] ?? PKDrawing()
+            // The region the fill may cover: the page, the sheet, or a large area around the tap.
+            let region: CGRect
+            switch canvasMode {
+            case .pages:
+                region = CGRect(origin: .zero, size: CanvasLayout.pageSize)
+            case .sheet:
+                let extent = canvasLayout.contentExtent
+                region = CGRect(x: 0, y: 0,
+                                width: max(ExportHelper.defaultCanvasSize.width, extent.width + 40, point.x + 1),
+                                height: max(ExportHelper.defaultCanvasSize.height, extent.height + 40, point.y + 1))
+            case .infinite:
+                region = CGRect(x: floor(point.x) - 1_000, y: floor(point.y) - 1_000, width: 2_000, height: 2_000)
+            }
+            let activeDrawing = (drawings[activeLayerID] ?? PKDrawing())
+                .transformed(using: CGAffineTransform(translationX: -region.minX, y: -region.minY))
             if let fillImage = CanvasColorSampler.floodFill(
-                at: point,
+                at: CGPoint(x: point.x - region.minX, y: point.y - region.minY),
                 fillColor: controls.inkColor.withAlphaComponent(controls.opacity),
                 in: activeDrawing,
-                canvasSize: ExportHelper.defaultCanvasSize
+                canvasSize: region.size
             ), let filename = store.saveMediaImage(fillImage) {
                 let item = CanvasMediaItem(
                     filename: filename,
-                    x: 0,
-                    y: 0,
-                    width: ExportHelper.defaultCanvasSize.width,
-                    height: ExportHelper.defaultCanvasSize.height
+                    x: region.minX,
+                    y: region.minY,
+                    width: region.width,
+                    height: region.height
                 )
                 mediaItems.append(item)
                 store.setMediaItems(mediaItems, for: notebook.id, pageID: activePageID)

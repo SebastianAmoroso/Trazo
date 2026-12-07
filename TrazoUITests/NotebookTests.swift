@@ -6,10 +6,6 @@ final class NotebookTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        let library = app.buttons["Cuadernos"]
-        XCTAssertTrue(library.waitForExistence(timeout: 10))
-        library.tap()
-
         let create = app.buttons["Nuevo cuaderno"]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         create.tap()
@@ -52,10 +48,8 @@ final class NotebookTests: XCTestCase {
         app.terminate()
         app.launch()
 
-        XCTAssertTrue(library.waitForExistence(timeout: 10))
-        library.tap()
         let reopened = app.staticTexts[title].firstMatch
-        XCTAssertTrue(reopened.waitForExistence(timeout: 5))
+        XCTAssertTrue(reopened.waitForExistence(timeout: 10))
         reopened.tap()
         XCTAssertTrue(rename.waitForExistence(timeout: 5))
         XCTAssertEqual(rename.value as? String, title)
@@ -66,10 +60,6 @@ final class NotebookTests: XCTestCase {
     func testPaperTemplatesAndLayers() {
         let app = XCUIApplication()
         app.launch()
-
-        let library = app.buttons["Cuadernos"]
-        XCTAssertTrue(library.waitForExistence(timeout: 10))
-        library.tap()
 
         let create = app.buttons["Nuevo cuaderno"]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
