@@ -73,12 +73,18 @@ struct CanvasLayout: Equatable {
         }
     }
 
-    /// Centers a page that is narrower than the screen.
+    /// Scrollable desk in screen points. The extra bottom space clears the floating toolbar.
+    static let edgeClearance = UIEdgeInsets(top: 96, left: 96, bottom: 144, right: 96)
+
+    /// Preserve room to move in every direction, even when the whole page fits on screen.
     func contentInset(viewport: CGSize, zoom: CGFloat) -> UIEdgeInsets {
-        guard mode == .pages else { return .zero }
-        let horizontal = max(0, (viewport.width - Self.pageSize.width * zoom) / 2)
-        let vertical = max(0, (viewport.height - Self.pageSize.height * zoom) / 2)
-        return UIEdgeInsets(top: vertical, left: horizontal, bottom: vertical, right: horizontal)
+        guard mode != .infinite else { return .zero }
+        let size = contentSize(viewport: viewport, zoom: zoom)
+        let horizontal = max(0, (viewport.width - size.width * zoom) / 2)
+        let vertical = max(0, (viewport.height - size.height * zoom) / 2)
+        let extra = Self.edgeClearance
+        return UIEdgeInsets(top: vertical + extra.top, left: horizontal + extra.left,
+                            bottom: vertical + extra.bottom, right: horizontal + extra.right)
     }
 }
 
@@ -114,12 +120,34 @@ enum CanvasContent {
     }
 }
 
-/// Paints the paper (color, pattern and, for pages, the desk around them) for any region of the canvas.
-enum CanvasPaperPainter {
-    static func deskColor(for paper: Paper) -> UIColor {
-        paper.isDark ? UIColor(white: 0.05, alpha: 1) : UIColor(red: 0.87, green: 0.88, blue: 0.90, alpha: 1)
+enum CanvasDeskAppearance: String, CaseIterable, Identifiable {
+    case automatic, dark, custom
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .automatic: "Automático"
+        case .dark: "Oscuro"
+        case .custom: "Personalizado"
+        }
     }
 
+    static let defaultCustomHex = "#24262C"
+    private static let lightColor = UIColor(red: 0.87, green: 0.88, blue: 0.90, alpha: 1)
+    private static let darkColor = UIColor(white: 0.05, alpha: 1)
+
+    func color(for paper: Paper, scheme: ColorScheme, customHex: String) -> UIColor {
+        switch self {
+        case .automatic: paper.isDark || scheme == .dark ? Self.darkColor : Self.lightColor
+        case .dark: Self.darkColor
+        case .custom: UIColor(hex: customHex) ?? Self.darkColor
+        }
+    }
+}
+
+/// Paints the page or sheet and the desk visible around it.
+enum CanvasPaperPainter {
     /// `context` draws in canvas points; `visible` is the region to cover.
     static func paint(
         visible: CGRect,
@@ -127,25 +155,30 @@ enum CanvasPaperPainter {
         canvasSize: CGSize,
         paper: Paper,
         settings: PaperSettings,
+        deskColor: UIColor,
         context: CGContext
     ) {
         switch layout.mode {
-        case .pages:
-            context.setFillColor(deskColor(for: paper).cgColor)
+        case .pages, .sheet:
+            context.setFillColor(deskColor.cgColor)
             context.fill(visible)
-            let page = CGRect(origin: .zero, size: CanvasLayout.pageSize)
+            let page = CGRect(origin: .zero, size: canvasSize)
+            let visiblePaper = visible.intersection(page)
+            guard !visiblePaper.isEmpty else { return }
             context.saveGState()
-            context.setShadow(offset: CGSize(width: 0, height: 2), blur: 12,
-                              color: UIColor.black.withAlphaComponent(paper.isDark ? 0.6 : 0.16).cgColor)
+            if layout.mode == .pages {
+                context.setShadow(offset: CGSize(width: 0, height: 2), blur: 12,
+                                  color: UIColor.black.withAlphaComponent(paper.isDark ? 0.6 : 0.16).cgColor)
+            }
             context.setFillColor(paper.color.cgColor)
             context.fill(page)
             context.restoreGState()
             context.saveGState()
             context.clip(to: page)
             PaperRenderer.draw(pattern: settings.pattern, paper: paper, settings: settings,
-                               in: visible.intersection(page), bounds: page, context: context)
+                               in: visiblePaper, bounds: page, context: context)
             context.restoreGState()
-        case .sheet, .infinite:
+        case .infinite:
             context.setFillColor(paper.color.cgColor)
             context.fill(visible)
             PaperRenderer.draw(pattern: settings.pattern, paper: paper, settings: settings,
@@ -159,6 +192,7 @@ enum CanvasPaperPainter {
 final class CanvasPaperView: UIView {
     private var paper: Paper = .white
     private var settings: PaperSettings = .default
+    private var deskColor: UIColor = .clear
     private var layout = CanvasLayout()
     private var canvasSize: CGSize = .zero
     private var contentOffset: CGPoint = .zero
@@ -176,13 +210,14 @@ final class CanvasPaperView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(paper: Paper, settings: PaperSettings, layout: CanvasLayout,
+    func update(paper: Paper, settings: PaperSettings, deskColor: UIColor, layout: CanvasLayout,
                 canvasSize: CGSize, contentOffset: CGPoint, zoom: CGFloat) {
-        guard paper != self.paper || settings != self.settings || layout != self.layout
+        guard paper != self.paper || settings != self.settings || deskColor != self.deskColor || layout != self.layout
                 || canvasSize != self.canvasSize || contentOffset != self.contentOffset || zoom != self.zoom
         else { return }
         self.paper = paper
         self.settings = settings
+        self.deskColor = deskColor
         self.layout = layout
         self.canvasSize = canvasSize
         self.contentOffset = contentOffset
@@ -201,6 +236,6 @@ final class CanvasPaperView: UIView {
             height: rect.height / zoom
         )
         CanvasPaperPainter.paint(visible: visible, layout: layout, canvasSize: canvasSize,
-                                 paper: paper, settings: settings, context: context)
+                                 paper: paper, settings: settings, deskColor: deskColor, context: context)
     }
 }

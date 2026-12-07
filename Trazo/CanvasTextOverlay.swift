@@ -1,61 +1,44 @@
 import SwiftUI
 
+/// The editor only exists for the selected note. The canvas renders and hit-tests
+/// the other notes alongside the scroll and zoom updates.
 struct CanvasTextOverlay: View {
     @Binding var notes: [CanvasTextNote]
+    @Binding var editingNoteID: UUID?
     let paper: Paper
     let contentOffset: CGPoint
     let zoomScale: CGFloat
     let onCommit: () -> Void
 
-    @State private var editingNoteID: UUID?
-    @FocusState private var focusedNoteID: UUID?
-
     var body: some View {
         ZStack(alignment: .topLeading) {
-            // Iterate values and bind by id, not `ForEach($notes)`: index-based bindings crash
-            // when a note is deleted while its TextField is still focused or being dragged.
-            ForEach(notes) { note in
-                let screenX = note.x * zoomScale - contentOffset.x
-                let screenY = note.y * zoomScale - contentOffset.y
-                NoteCard(
+            if let note = notes.first(where: { $0.id == editingNoteID }) {
+                let screenY = (note.y + CanvasTextNoteView.topInset) * zoomScale - contentOffset.y
+                NoteEditor(
                     note: binding(for: note),
                     paper: paper,
                     zoomScale: zoomScale,
-                    isEditing: editingNoteID == note.id,
-                    focusedNoteID: $focusedNoteID,
-                    onTapEdit: {
-                        editingNoteID = note.id
-                        focusedNoteID = note.id
-                    },
+                    toolbarAbove: screenY >= 36,
                     onDone: {
                         editingNoteID = nil
-                        focusedNoteID = nil
                         onCommit()
                     },
                     onDelete: {
                         editingNoteID = nil
-                        focusedNoteID = nil
                         notes.removeAll { $0.id == note.id }
                         onCommit()
                     },
-                    onDragEnd: { dx, dy in
-                        guard let index = notes.firstIndex(where: { $0.id == note.id }) else { return }
-                        notes[index].x = max(16, notes[index].x + dx / zoomScale)
-                        notes[index].y = max(16, notes[index].y + dy / zoomScale)
-                        onCommit()
-                    }
+                    onCommit: onCommit
                 )
-                .position(
-                    x: screenX + (note.width * zoomScale) / 2,
-                    y: screenY + 36 * zoomScale
-                )
+                .id(note.id)
+                .fixedSize(horizontal: false, vertical: true)
+                .offset(x: note.x * zoomScale - contentOffset.x, y: screenY)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// A binding that looks the note up by id on every access, so it stays valid
-    /// (and harmless) after the note is removed or the array is reordered.
+    /// Keep bindings valid when a note is removed or a page changes.
     private func binding(for note: CanvasTextNote) -> Binding<CanvasTextNote> {
         Binding(
             get: { notes.first(where: { $0.id == note.id }) ?? note },
@@ -67,103 +50,103 @@ struct CanvasTextOverlay: View {
     }
 }
 
-private struct NoteCard: View {
+private struct NoteEditor: View {
     @Binding var note: CanvasTextNote
     let paper: Paper
     let zoomScale: CGFloat
-    let isEditing: Bool
-    var focusedNoteID: FocusState<UUID?>.Binding
-    let onTapEdit: () -> Void
+    let toolbarAbove: Bool
     let onDone: () -> Void
     let onDelete: () -> Void
-    let onDragEnd: (CGFloat, CGFloat) -> Void
+    let onCommit: () -> Void
 
-    @State private var dragOffset: CGSize = .zero
-    @State private var widthDelta: CGFloat = 0
+    @FocusState private var textFocused: Bool
+    @GestureState private var dragOffset: CGSize = .zero
+    @GestureState private var widthDelta: CGFloat = 0
+
+    private var minimumWidth: CGFloat { CanvasTextNoteView.minimumWidth }
 
     var body: some View {
-        let effectiveWidth = max(120, note.width + widthDelta)
-        VStack(alignment: .leading, spacing: 4) {
-            if isEditing {
-                HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        note.fontSize = max(12, note.fontSize - 2)
-                    } label: {
-                        Text("A-")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    Button {
-                        note.fontSize = min(48, note.fontSize + 2)
-                    } label: {
-                        Text("A+")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    Spacer()
-                    Button(role: .destructive, action: onDelete) {
-                        Image(systemName: "trash")
-                            .font(.caption)
-                    }
-                    Button("Listo", action: onDone)
-                        .font(.caption.weight(.semibold))
-                }
-                .padding(.horizontal, 6)
-                .padding(.top, 4)
-
-                TextField("Escribe aquí...", text: $note.text, axis: .vertical)
-                    .font(.system(size: note.fontSize * zoomScale))
-                    .foregroundStyle(paper.isDark ? Color.white : Color.black)
-                    .focused(focusedNoteID, equals: note.id)
-                    .padding(6)
-            } else {
-                Text(note.text.isEmpty ? "Toca para editar" : note.text)
-                    .font(.system(size: note.fontSize * zoomScale))
-                    .foregroundStyle(paper.isDark ? Color.white : Color.black)
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onTapGesture(count: 2, perform: onTapEdit)
-                    .onTapGesture(perform: onTapEdit)
+        TextField("Escribe aquí...", text: $note.text, axis: .vertical)
+            .font(.system(size: note.fontSize * zoomScale))
+            .foregroundStyle(paper.isDark ? Color.white : Color.black)
+            .focused($textFocused)
+            .padding(CanvasTextNoteView.padding * zoomScale)
+            .frame(width: max(minimumWidth, note.width + widthDelta) * zoomScale)
+            .background(Color(uiColor: paper.color).opacity(0.92), in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(TrazoTheme.accentColor, lineWidth: 1)
             }
-        }
-        .frame(width: effectiveWidth * zoomScale)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(isEditing ? Color(uiColor: paper.color).opacity(0.92) : .clear)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(isEditing ? TrazoTheme.accentColor : Color.gray.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: isEditing ? [] : [4, 3]))
-        }
-        .overlay(alignment: .trailing) {
-            if isEditing {
+            .overlay(alignment: .trailing) {
                 Capsule()
                     .fill(TrazoTheme.accentColor)
                     .frame(width: 6, height: 24)
-                    .offset(x: 3)
+                    .frame(width: 24, height: 44)
+                    .contentShape(Rectangle())
+                    .offset(x: 6)
                     .gesture(
-                        DragGesture()
-                            .onChanged { value in
-                                widthDelta = value.translation.width / zoomScale
+                        DragGesture(coordinateSpace: .global)
+                            .updating($widthDelta) { change, delta, _ in
+                                delta = change.translation.width / zoomScale
                             }
-                            .onEnded { value in
-                                note.width = max(120, note.width + value.translation.width / zoomScale)
-                                widthDelta = 0
+                            .onEnded { change in
+                                note.width = max(minimumWidth, note.width + change.translation.width / zoomScale)
+                                onCommit()
                             }
                     )
             }
+            .overlay(alignment: toolbarAbove ? .topLeading : .bottomLeading) {
+                toolbar
+                    .alignmentGuide(.top) { $0[.bottom] + 4 }
+                    .alignmentGuide(.bottom) { $0[.top] - 4 }
+            }
+            .offset(dragOffset)
+            .onAppear { textFocused = true }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 28, minHeight: 24)
+                .contentShape(Rectangle())
+                .accessibilityLabel("Mover nota de texto")
+                .gesture(moveNote)
+            Button { note.fontSize = max(12, note.fontSize - 2) } label: {
+                Text("A-").font(.caption2.weight(.semibold))
+            }
+            Button { note.fontSize = min(48, note.fontSize + 2) } label: {
+                Text("A+").font(.caption2.weight(.semibold))
+            }
+            Button(role: .destructive, action: onDelete) {
+                Image(systemName: "trash").font(.caption)
+            }
+            Button("Listo", action: onDone)
+                .font(.caption.weight(.semibold))
         }
-        .offset(dragOffset)
-        .gesture(
-            DragGesture()
-                .onChanged { value in
-                    dragOffset = value.translation
-                }
-                .onEnded { value in
-                    onDragEnd(value.translation.width, value.translation.height)
-                    dragOffset = .zero
-                }
-        )
+        .fixedSize()
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(Color(uiColor: paper.color), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var moveNote: some Gesture {
+        DragGesture(coordinateSpace: .global)
+            .updating($dragOffset) { change, offset, _ in
+                let point = position(after: change.translation)
+                offset = CGSize(width: (point.x - note.x) * zoomScale, height: (point.y - note.y) * zoomScale)
+            }
+            .onEnded { change in
+                let point = position(after: change.translation)
+                note.x = point.x
+                note.y = point.y
+                onCommit()
+            }
+    }
+
+    private func position(after translation: CGSize) -> CGPoint {
+        CGPoint(x: max(16, note.x + translation.width / zoomScale),
+                y: max(16, note.y + translation.height / zoomScale))
     }
 }

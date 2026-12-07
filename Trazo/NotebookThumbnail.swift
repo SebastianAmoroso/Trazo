@@ -35,7 +35,9 @@ struct NotebookThumbnail: View {
     }
 
     private var paperAndInk: some View {
-        PaperPatternPreview(paper: notebook.paper ?? .white, pattern: (notebook.paperSettings ?? .default).pattern)
+        let settings = notebook.paperSettings ?? .default
+        return PaperPatternPreview(paper: notebook.paper ?? .white, pattern: settings.pattern,
+                                   texture: settings.texture, textureStrength: settings.textureStrength)
             .overlay {
                 if let bitmap = ink?.cgImage {
                     Image(decorative: bitmap, scale: ink?.scale ?? 1)

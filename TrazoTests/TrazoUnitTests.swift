@@ -3,6 +3,157 @@ import PencilKit
 @testable import Trazo
 
 final class TrazoUnitTests: XCTestCase {
+    @MainActor
+    func testCanvasBackgroundColorOnlyPaintsOutsideThePaper() throws {
+        var settings = PaperSettings.default
+        settings.pattern = .blank
+        let custom = CanvasDeskAppearance.custom.color(for: .white, scheme: .light, customHex: "#112233")
+        let dark = CanvasDeskAppearance.dark.color(for: .white, scheme: .light, customHex: "#112233")
+        XCTAssertEqual(CanvasDeskAppearance.automatic.color(for: .white, scheme: .dark, customHex: ""), dark)
+        XCTAssertNotEqual(CanvasDeskAppearance.automatic.color(for: .white, scheme: .light, customHex: ""), dark)
+
+        var pixels = [UInt8](repeating: 0, count: 8)
+        try pixels.withUnsafeMutableBytes { buffer in
+            let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 2, height: 1,
+                                                  bitsPerComponent: 8, bytesPerRow: 8, space: colorSpace,
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            CanvasPaperPainter.paint(visible: CGRect(x: 0, y: 0, width: 2, height: 1),
+                                     layout: CanvasLayout(mode: .sheet), canvasSize: CGSize(width: 1, height: 1),
+                                     paper: .white, settings: settings, deskColor: custom, context: context)
+        }
+        XCTAssertEqual(Array(pixels[0..<4]), [255, 255, 255, 255])
+        XCTAssertEqual(Array(pixels[4..<8]), [17, 34, 51, 255])
+    }
+
+    @MainActor
+    func testFinishedStrokeIsSavedWithoutReplacingInkUnderAnActiveTool() {
+        let canvas = WritingSurface()
+        let controls = CanvasControls()
+        controls.canvas = canvas
+        controls.useTrazoBrush()
+        controls.quickShapeEnabled = false
+        controls.symmetryMode = .quadrant
+        var savedStrokeCounts: [Int] = []
+        let coordinator = InkCanvas.Coordinator(controls: controls, drawingChanged: { _, drawing in
+            savedStrokeCounts.append(drawing.strokes.count)
+        }, viewportChanged: nil, onCanvasTap: nil)
+        controls.activeHistoryLayerID = coordinator.activeLayerID
+
+        let first = makeStroke(points: [CGPoint(x: 100, y: 100), CGPoint(x: 150, y: 150)])
+        let second = makeStroke(points: [CGPoint(x: 170, y: 170), CGPoint(x: 200, y: 200)])
+        coordinator.canvasViewDidBeginUsingTool(canvas)
+        canvas.drawing = PKDrawing(strokes: [first])
+        coordinator.canvasViewDrawingDidChange(canvas)
+        XCTAssertEqual(canvas.drawing.strokes.count, 1)
+        XCTAssertEqual(savedStrokeCounts, [1])
+
+        coordinator.canvasViewDidEndUsingTool(canvas)
+        canvas.drawing = PKDrawing(strokes: [first, second])
+        coordinator.canvasViewDrawingDidChange(canvas)
+        XCTAssertEqual(canvas.drawing.strokes.count, 5)
+        XCTAssertEqual(savedStrokeCounts, [1, 5])
+
+        controls.undo()
+        XCTAssertEqual(canvas.drawing.strokes.count, 1)
+        controls.redo()
+        XCTAssertEqual(canvas.drawing.strokes.count, 5)
+    }
+
+    @MainActor
+    func testTextNoteTapLeavesPencilTouchesForDrawing() throws {
+        let canvas = WritingSurface()
+        let tap = try XCTUnwrap(canvas.gestureRecognizers?.first { $0.name == "Trazo.textNoteTap" })
+        XCTAssertTrue(tap.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.direct.rawValue)))
+        XCTAssertTrue(tap.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)))
+        XCTAssertFalse(tap.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.pencil.rawValue)))
+    }
+
+    @MainActor
+    func testPaperCanReachFourMarginsWithoutBouncing() throws {
+        let container = CanvasContainerView(frame: CGRect(x: 0, y: 0, width: 900, height: 800))
+        let canvas = container.canvas
+        canvas.contentInsetAdjustmentBehavior = .never
+        canvas.minimumZoomScale = 0.5
+        canvas.maximumZoomScale = 5
+        container.layoutIfNeeded()
+        XCTAssertFalse(canvas.bounces)
+        XCTAssertFalse(canvas.bouncesZoom)
+
+        let note = CanvasTextNote(x: 32, y: 40)
+        container.syncTextNotes([note], editing: nil, isDark: false)
+        let noteView = try XCTUnwrap(container.subviews.lazy.flatMap(\.subviews)
+            .compactMap { $0 as? CanvasTextNoteView }.first)
+
+        for mode in [CanvasLayoutMode.sheet, .pages] {
+            container.layout = CanvasLayout(mode: mode)
+            for zoom in [0.5, 1, 2] {
+                canvas.setZoomScale(zoom, animated: false)
+                canvas.setNeedsLayout()
+                canvas.layoutIfNeeded()
+
+                let inset = canvas.contentInset
+                XCTAssertGreaterThanOrEqual(inset.top, CanvasLayout.edgeClearance.top)
+                XCTAssertGreaterThanOrEqual(inset.left, CanvasLayout.edgeClearance.left)
+                XCTAssertGreaterThanOrEqual(inset.bottom, CanvasLayout.edgeClearance.bottom)
+                XCTAssertGreaterThanOrEqual(inset.right, CanvasLayout.edgeClearance.right)
+
+                let min = CGPoint(x: -inset.left, y: -inset.top)
+                let max = CGPoint(x: canvas.contentSize.width + inset.right - canvas.bounds.width,
+                                  y: canvas.contentSize.height + inset.bottom - canvas.bounds.height)
+                XCTAssertGreaterThanOrEqual(max.x - min.x, CanvasLayout.edgeClearance.left + CanvasLayout.edgeClearance.right)
+                XCTAssertGreaterThanOrEqual(max.y - min.y, CanvasLayout.edgeClearance.top + CanvasLayout.edgeClearance.bottom)
+
+                for (target, expected) in [(CGPoint(x: -10_000, y: 10_000), CGPoint(x: min.x, y: max.y)),
+                                           (CGPoint(x: 10_000, y: -10_000), CGPoint(x: max.x, y: min.y))] {
+                    canvas.scroll(toCanvasPoint: target)
+                    container.syncPaperViewport()
+                    XCTAssertEqual(canvas.contentOffset.x, expected.x, accuracy: 0.01)
+                    XCTAssertEqual(canvas.contentOffset.y, expected.y, accuracy: 0.01)
+                    let point = noteView.convert(CGPoint.zero, to: container)
+                    XCTAssertEqual(point.x + expected.x, note.x * zoom, accuracy: 0.01)
+                    XCTAssertEqual(point.y + expected.y, (note.y + CanvasTextNoteView.topInset) * zoom, accuracy: 0.01)
+                }
+                canvas.scrollToPaperStart()
+                let paperStart = CGPoint(x: Swift.min(0, (canvas.contentSize.width - canvas.bounds.width) / 2),
+                                         y: Swift.min(0, (canvas.contentSize.height - canvas.bounds.height) / 2))
+                XCTAssertEqual(canvas.contentOffset.x, paperStart.x, accuracy: 0.01)
+                XCTAssertEqual(canvas.contentOffset.y, paperStart.y, accuracy: 0.01)
+            }
+        }
+    }
+
+    @MainActor
+    func testTextNoteKeepsItsPagePositionThroughPanAndZoom() throws {
+        let container = CanvasContainerView(frame: CGRect(x: 0, y: 0, width: 400, height: 500))
+        let canvas = container.canvas
+        canvas.minimumZoomScale = 0.25
+        canvas.maximumZoomScale = 5
+        container.layout = CanvasLayout(mode: .pages)
+        container.layoutIfNeeded()
+
+        let note = CanvasTextNote(x: 140, y: 160)
+        container.syncTextNotes([note], editing: nil, isDark: false)
+        let noteView = try XCTUnwrap(container.subviews.lazy.flatMap(\.subviews)
+            .compactMap { $0 as? CanvasTextNoteView }.first)
+
+        for (zoom, offset) in [(1.0, CGPoint(x: -40, y: 60)), (2.25, CGPoint(x: 190, y: 245)),
+                               (0.4, CGPoint(x: -32, y: -20)), (1.0, CGPoint(x: 70, y: 30))] {
+            canvas.setZoomScale(zoom, animated: false)
+            canvas.setContentOffset(offset, animated: false)
+            canvas.layoutIfNeeded()
+            container.syncPaperViewport()
+
+            let actual = noteView.convert(CGPoint.zero, to: container)
+            let expected = CGPoint(x: note.x * canvas.zoomScale - canvas.contentOffset.x,
+                                   y: (note.y + CanvasTextNoteView.topInset) * canvas.zoomScale - canvas.contentOffset.y)
+            XCTAssertEqual(actual.x, expected.x, accuracy: 0.01)
+            XCTAssertEqual(actual.y, expected.y, accuracy: 0.01)
+            let tap = noteView.convert(CGPoint(x: 8, y: 8), to: canvas)
+            XCTAssertEqual(canvas.textNoteAtPoint?(tap), note.id)
+        }
+    }
+
     private func makeStroke(points: [CGPoint], color: UIColor = .black, width: CGFloat = 3.0) -> PKStroke {
         let strokePoints = points.enumerated().map { idx, pt in
             PKStrokePoint(

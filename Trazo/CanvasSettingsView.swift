@@ -4,6 +4,8 @@ import SwiftUI
 struct CanvasSettingsView: View {
     @Binding var mode: CanvasLayoutMode
     @Binding var drawWithFinger: Bool
+    @Binding var deskAppearance: CanvasDeskAppearance
+    @Binding var deskColorHex: String
     let pageCount: Int
     let onAddPage: () -> Void
 
@@ -43,6 +45,23 @@ struct CanvasSettingsView: View {
                     }
                 }
 
+                if mode != .infinite {
+                    Section {
+                        Picker("Color", selection: $deskAppearance) {
+                            ForEach(CanvasDeskAppearance.allCases) { appearance in
+                                Text(appearance.title).tag(appearance)
+                            }
+                        }
+                        if deskAppearance == .custom {
+                            ColorPicker("Color personalizado", selection: customDeskColor, supportsOpacity: false)
+                        }
+                    } header: {
+                        Text("Fondo del lienzo")
+                    } footer: {
+                        Text("Cambia el espacio alrededor de la hoja.")
+                    }
+                }
+
                 Section {
                     Picker("Para cuadernos nuevos", selection: $defaultModeRaw) {
                         ForEach(CanvasLayoutMode.allCases) { option in
@@ -71,6 +90,13 @@ struct CanvasSettingsView: View {
                 }
             }
         }
+    }
+
+    private var customDeskColor: Binding<Color> {
+        Binding(
+            get: { Color(uiColor: UIColor(hex: deskColorHex) ?? .darkGray) },
+            set: { deskColorHex = UIColor($0).hexString }
+        )
     }
 }
 

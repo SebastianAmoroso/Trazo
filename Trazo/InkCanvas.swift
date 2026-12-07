@@ -2,10 +2,15 @@ import SwiftUI
 import PencilKit
 
 /// Asks the canvas to reload the active layer's drawing (after content was moved between
-/// canvas modes) and optionally scroll to a point, given in canvas points.
+/// canvas modes) and optionally reposition the viewport.
 struct CanvasReload: Equatable {
+    enum ScrollTarget: Equatable {
+        case paperStart
+        case point(CGPoint)
+    }
+
     var token = 0
-    var scrollTo: CGPoint?
+    var scrollTo: ScrollTarget?
 }
 
 struct InkCanvas: UIViewRepresentable {
@@ -15,12 +20,17 @@ struct InkCanvas: UIViewRepresentable {
     let controls: CanvasControls
     let paper: Paper
     let paperSettings: PaperSettings
+    let deskColor: UIColor
     let drawWithFinger: Bool
     let drawingChanged: (UUID, PKDrawing) -> Void
     var viewportChanged: ((CGPoint, CGFloat) -> Void)? = nil
     var onCanvasTap: ((CGPoint) -> Void)? = nil
     var layout = CanvasLayout()
     var reload = CanvasReload()
+    /// Text notes drawn in UIKit so they move in the same frame as the ink.
+    var textNotes: [CanvasTextNote] = []
+    var editingTextNoteID: UUID?
+    var onSelectTextNote: ((UUID) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(controls: controls, drawingChanged: drawingChanged, viewportChanged: viewportChanged, onCanvasTap: onCanvasTap)
@@ -36,7 +46,6 @@ struct InkCanvas: UIViewRepresentable {
         canvas.contentInsetAdjustmentBehavior = .never
         canvas.minimumZoomScale = 0.5
         canvas.maximumZoomScale = 5.0
-        canvas.bouncesZoom = true
         if #available(iOS 17.0, *) {
             canvas.maximumSupportedContentVersion = .latest
         }
@@ -49,12 +58,12 @@ struct InkCanvas: UIViewRepresentable {
         context.coordinator.lastCommittedDrawing = initialDrawing
         canvas.drawing = initialDrawing
         container.layout = layout
-        container.syncPaper(paper, settings: paperSettings)
+        container.syncPaper(paper, settings: paperSettings, deskColor: deskColor)
         container.syncSymmetry(controls.symmetryMode)
         container.syncLayers(layers, drawings: drawings, activeLayerID: activeLayerID)
+        container.syncTextNotes(textNotes, editing: editingTextNoteID, isDark: paper.isDark)
+        canvas.onTextNoteTap = onSelectTextNote
         canvas.delegate = context.coordinator
-        canvas.onTwoFingerTap = { [weak controls] in controls?.undo() }
-        canvas.onThreeFingerTap = { [weak controls] in controls?.redo() }
         canvas.onSingleTap = { [weak coordinator = context.coordinator] point in
             coordinator?.onCanvasTap?(point)
         }
@@ -65,9 +74,10 @@ struct InkCanvas: UIViewRepresentable {
     func updateUIView(_ container: CanvasContainerView, context: Context) {
         let canvas = container.canvas
         container.layout = layout
-        container.syncPaper(paper, settings: paperSettings)
+        container.syncPaper(paper, settings: paperSettings, deskColor: deskColor)
         container.syncSymmetry(controls.symmetryMode)
 
+        canvas.onTextNoteTap = onSelectTextNote
         let coordinator = context.coordinator
         coordinator.viewportChanged = viewportChanged
         coordinator.onCanvasTap = onCanvasTap
@@ -97,11 +107,17 @@ struct InkCanvas: UIViewRepresentable {
             coordinator.isSwitchingLayer = false
             if let target = reload.scrollTo {
                 // Wait for the new content size before scrolling.
-                DispatchQueue.main.async { [weak canvas] in canvas?.scroll(toCanvasPoint: target) }
+                DispatchQueue.main.async { [weak canvas] in
+                    switch target {
+                    case .paperStart: canvas?.scrollToPaperStart()
+                    case .point(let point): canvas?.scroll(toCanvasPoint: point)
+                    }
+                }
             }
         }
 
         container.syncLayers(layers, drawings: drawings, activeLayerID: activeLayerID)
+        container.syncTextNotes(textNotes, editing: editingTextNoteID, isDark: paper.isDark)
         container.syncPaperViewport()
 
         if coordinator.lastResetZoomTrigger != controls.resetZoomTrigger {
@@ -116,20 +132,30 @@ struct InkCanvas: UIViewRepresentable {
         canvas.isHidden = !activeVisible
         canvas.alpha = activeOpacity
         canvas.allowsSingleTapCapture = (controls.mode == .eyedropper || controls.mode == .fill)
+        if #available(iOS 18.0, *) {
+            let drawingEnabled = activeVisible && !activeLocked && controls.mode != .eyedropper
+                && controls.mode != .fill && controls.mode != .laser && controls.mode != .lasso
+            if canvas.isDrawingEnabled != drawingEnabled {
+                canvas.isDrawingEnabled = drawingEnabled
+            }
+        }
 
         #if targetEnvironment(macCatalyst)
-        canvas.drawingPolicy = .anyInput
+        let drawingPolicy: PKCanvasViewDrawingPolicy = .anyInput
         #else
-        canvas.drawingPolicy = drawWithFinger ? .anyInput : .pencilOnly
+        let drawingPolicy: PKCanvasViewDrawingPolicy = drawWithFinger ? .anyInput : .pencilOnly
+        #endif
+        if canvas.drawingPolicy != drawingPolicy {
+            canvas.drawingPolicy = drawingPolicy
+        }
+
+        #if !targetEnvironment(macCatalyst)
         if controls.mode == .native {
             canvas.useNativePalette(controls.showsNativePalette ? coordinator.palette : nil)
             return
         }
         canvas.useNativePalette(nil)
         #endif
-        if #available(iOS 18.0, *) {
-            canvas.isDrawingEnabled = activeVisible && !activeLocked && controls.mode != .eyedropper && controls.mode != .fill && controls.mode != .laser && controls.mode != .lasso
-        }
         let currentTool = canvas.tool
         let nextTool = controls.tool
         switch (currentTool, nextTool) {
@@ -166,6 +192,7 @@ struct InkCanvas: UIViewRepresentable {
         var lastReloadToken = 0
         var lastStrokeCount = 0
         var lastCommittedDrawing = PKDrawing()
+        private var isUsingTool = false
 
         #if !targetEnvironment(macCatalyst)
         lazy var palette: PKToolPicker = {
@@ -203,17 +230,28 @@ struct InkCanvas: UIViewRepresentable {
             self.onCanvasTap = onCanvasTap
         }
 
+        func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+            isUsingTool = true
+        }
+
+        func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+            isUsingTool = false
+        }
+
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             guard !isSwitchingLayer else { return }
             var currentDrawing = canvasView.drawing
             let newCount = currentDrawing.strokes.count
+            let isUndoing = canvasView.undoManager?.isUndoing == true
+            let isRedoing = canvasView.undoManager?.isRedoing == true
 
-            if controls?.isApplyingProgrammaticDrawing != true,
+            // The previous stroke can finish while the Pencil is already drawing the next one.
+            // Save that ink as received and avoid replacing the drawing beneath the active tool.
+            if !isUsingTool, !isUndoing, !isRedoing, controls?.isApplyingProgrammaticDrawing != true,
                newCount == lastStrokeCount + 1,
                let lastStroke = currentDrawing.strokes.last {
                 var modified = false
                 var primaryStroke = lastStroke
-                let previousDrawing = PKDrawing(strokes: Array(currentDrawing.strokes.prefix(lastStrokeCount)))
 
                 // QuickShape auto-snap for large geometric strokes
                 if controls?.quickShapeEnabled == true, controls?.mode == .ink,
@@ -252,12 +290,6 @@ struct InkCanvas: UIViewRepresentable {
                 }
 
                 if modified {
-                    let cover = canvasView.snapshotView(afterScreenUpdates: false)
-                    if let cover {
-                        cover.frame = canvasView.frame
-                        cover.isUserInteractionEnabled = false
-                        canvasView.superview?.insertSubview(cover, aboveSubview: canvasView)
-                    }
                     isSwitchingLayer = true
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
@@ -267,20 +299,15 @@ struct InkCanvas: UIViewRepresentable {
                     }
                     CATransaction.commit()
                     isSwitchingLayer = false
-                    if let cover {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                            cover.removeFromSuperview()
-                        }
-                    }
                 }
             }
 
             let changed = currentDrawing.strokes.count != lastCommittedDrawing.strokes.count
                 || currentDrawing.bounds != lastCommittedDrawing.bounds
             if controls?.isApplyingProgrammaticDrawing != true, changed {
-                if canvasView.undoManager?.isUndoing == true {
+                if isUndoing {
                     controls?.noteNativeUndo(previous: lastCommittedDrawing, for: activeLayerID)
-                } else if canvasView.undoManager?.isRedoing == true {
+                } else if isRedoing {
                     controls?.noteNativeRedo(previous: lastCommittedDrawing, for: activeLayerID)
                 } else {
                     controls?.recordHistoryStep(previous: lastCommittedDrawing, for: activeLayerID)
@@ -316,12 +343,15 @@ final class CanvasContainerView: UIView {
     private let belowLayersContainer = UIView()
     let canvas = WritingSurface()
     private let aboveLayersContainer = UIView()
+    private let textNotesContainer = UIView()
     private let symmetryGuideView = SymmetryGuideView()
+    private var textNoteViews: [UUID: CanvasTextNoteView] = [:]
 
     private var layerImageViews: [UUID: UIImageView] = [:]
     private var lastLayerSnapshots: [UUID: (strokeCount: Int, bounds: CGRect, scale: CGFloat)] = [:]
     private var paper: Paper = .white
     private var paperSettings: PaperSettings = .default
+    private var deskColor: UIColor = .clear
 
     var layout = CanvasLayout() {
         didSet {
@@ -334,13 +364,25 @@ final class CanvasContainerView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = true
+        // The real content insets give the user room to move past the paper edges.
+        canvas.bounces = false
+        canvas.bouncesZoom = false
         belowLayersContainer.isUserInteractionEnabled = false
         aboveLayersContainer.isUserInteractionEnabled = false
+        textNotesContainer.isUserInteractionEnabled = false
+        textNotesContainer.layer.anchorPoint = .zero
+        canvas.textNoteAtPoint = { [weak self] point in
+            self?.textNote(at: point)
+        }
+        canvas.onViewportLayout = { [weak self] in
+            self?.syncPaperViewport()
+        }
         symmetryGuideView.isUserInteractionEnabled = false
         addSubview(paperView)
         addSubview(belowLayersContainer)
         addSubview(canvas)
         addSubview(aboveLayersContainer)
+        addSubview(textNotesContainer)
         addSubview(symmetryGuideView)
     }
 
@@ -356,10 +398,11 @@ final class CanvasContainerView: UIView {
         syncPaperViewport()
     }
 
-    func syncPaper(_ paper: Paper, settings: PaperSettings) {
-        backgroundColor = layout.mode == .pages ? CanvasPaperPainter.deskColor(for: paper) : paper.color
+    func syncPaper(_ paper: Paper, settings: PaperSettings, deskColor: UIColor) {
+        backgroundColor = layout.mode == .infinite ? paper.color : deskColor
         self.paper = paper
         paperSettings = settings
+        self.deskColor = deskColor
         syncPaperViewport()
     }
 
@@ -368,13 +411,14 @@ final class CanvasContainerView: UIView {
     }
 
     func syncPaperViewport() {
-        let zoom = max(0.5, canvas.zoomScale)
+        let zoom = canvas.zoomScale
+        let offset = canvas.contentOffset
         let canvasSize = layout.contentSize(viewport: bounds.size, zoom: zoom)
         if paperView.frame != bounds {
             paperView.frame = bounds
         }
-        paperView.update(paper: paper, settings: paperSettings, layout: layout, canvasSize: canvasSize,
-                         contentOffset: canvas.contentOffset, zoom: zoom)
+        paperView.update(paper: paper, settings: paperSettings, deskColor: deskColor, layout: layout, canvasSize: canvasSize,
+                         contentOffset: offset, zoom: zoom)
 
         let scaleTransform = CGAffineTransform(scaleX: zoom, y: zoom)
         // Layer snapshots span the whole canvas; they hold no pixels of their own, so size is free.
@@ -383,6 +427,7 @@ final class CanvasContainerView: UIView {
         let guideBounds = CGRect(origin: .zero, size: CGSize(
             width: max(840, bounds.width / zoom), height: max(1_200, bounds.height / zoom)))
 
+        syncTextNoteViewport(zoom: zoom, offset: offset)
         for (view, unscaledBounds) in [(belowLayersContainer, layerBounds), (aboveLayersContainer, layerBounds),
                                        (symmetryGuideView as UIView, guideBounds)] {
             if view.bounds != unscaledBounds {
@@ -395,13 +440,57 @@ final class CanvasContainerView: UIView {
                 view.transform = scaleTransform
             }
             let center = CGPoint(
-                x: unscaledBounds.width * zoom / 2 - canvas.contentOffset.x,
-                y: unscaledBounds.height * zoom / 2 - canvas.contentOffset.y
+                x: unscaledBounds.width * zoom / 2 - offset.x,
+                y: unscaledBounds.height * zoom / 2 - offset.y
             )
             if view.center != center {
                 view.center = center
             }
         }
+    }
+
+    private func syncTextNoteViewport(zoom: CGFloat, offset: CGPoint) {
+        guard !textNoteViews.isEmpty else { return }
+        let transform = CGAffineTransform(scaleX: zoom, y: zoom)
+        let position = CGPoint(x: -offset.x, y: -offset.y)
+        let bounds = CGRect(origin: .zero, size: canvas.bounds.size)
+        guard textNotesContainer.transform != transform || textNotesContainer.layer.position != position
+                || textNotesContainer.bounds != bounds else { return }
+        // Apply the same geometry used for the paper in this UIKit update.
+        UIView.performWithoutAnimation {
+            textNotesContainer.bounds = bounds
+            textNotesContainer.transform = transform
+            textNotesContainer.layer.position = position
+        }
+    }
+
+    func syncTextNotes(_ notes: [CanvasTextNote], editing: UUID?, isDark: Bool) {
+        let ids = Set(notes.map(\.id))
+        for (id, view) in textNoteViews where !ids.contains(id) {
+            view.removeFromSuperview()
+            textNoteViews[id] = nil
+        }
+        for note in notes {
+            let view = textNoteViews[note.id] ?? {
+                let view = CanvasTextNoteView()
+                view.onActivate = { [weak canvas] id in canvas?.onTextNoteTap?(id) }
+                textNotesContainer.addSubview(view)
+                textNoteViews[note.id] = view
+                return view
+            }()
+            view.configure(note, isDark: isDark)
+            view.isHidden = editing == note.id
+        }
+        syncTextNoteViewport(zoom: canvas.zoomScale, offset: canvas.contentOffset)
+    }
+
+    private func textNote(at point: CGPoint) -> UUID? {
+        for view in textNotesContainer.subviews.reversed() {
+            guard let note = view as? CanvasTextNoteView, !note.isHidden,
+                  note.bounds.contains(note.convert(point, from: canvas)) else { continue }
+            return note.noteID
+        }
+        return nil
     }
 
     func syncLayers(_ layers: [CanvasLayer], drawings: [UUID: PKDrawing], activeLayerID: UUID) {
@@ -465,16 +554,80 @@ final class CanvasContainerView: UIView {
     }
 }
 
-final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
-    private var twoFingerTapRecognizer: UITapGestureRecognizer?
-    private var threeFingerTapRecognizer: UITapGestureRecognizer?
-    private var singleTapRecognizer: UITapGestureRecognizer?
+/// UIKit rendering of a text note (not editing), laid out in canvas points inside
+/// a container that shares the ink layers' zoom transform. Must match the look and
+/// geometry of `NoteCard` in CanvasTextOverlay.swift.
+final class CanvasTextNoteView: UIView {
+    static let topInset: CGFloat = 20
+    static let padding: CGFloat = 6
+    static let minimumWidth: CGFloat = 120
 
-    var onTwoFingerTap: (() -> Void)?
-    var onThreeFingerTap: (() -> Void)?
+    private let label = UILabel()
+    private let border = CAShapeLayer()
+    private var configuredNote: CanvasTextNote?
+    private var darkPaper = false
+
+    var noteID: UUID? { configuredNote?.id }
+    var onActivate: ((UUID) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        label.numberOfLines = 0
+        addSubview(label)
+        border.fillColor = UIColor.clear.cgColor
+        border.strokeColor = UIColor.gray.withAlphaComponent(0.28).cgColor
+        border.lineWidth = 1
+        border.lineDashPattern = [4, 3]
+        layer.addSublayer(border)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(_ note: CanvasTextNote, isDark: Bool) {
+        guard configuredNote != note || darkPaper != isDark else { return }
+        configuredNote = note
+        darkPaper = isDark
+        label.text = note.text.isEmpty ? "Toca para editar" : note.text
+        accessibilityLabel = label.text
+        label.font = .systemFont(ofSize: note.fontSize)
+        label.textColor = isDark ? .white : .black
+        let width = max(Self.minimumWidth, note.width)
+        let textWidth = width - Self.padding * 2
+        let textHeight = ceil(label.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
+        let newFrame = CGRect(x: note.x, y: note.y + Self.topInset,
+                              width: width, height: textHeight + Self.padding * 2)
+        if frame != newFrame { frame = newFrame }
+        label.frame = CGRect(x: Self.padding, y: Self.padding, width: textWidth, height: textHeight)
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        border.path = UIBezierPath(roundedRect: rect, cornerRadius: 8).cgPath
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let noteID, let onActivate else { return false }
+        onActivate(noteID)
+        return true
+    }
+}
+
+final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
+    private var singleTapRecognizer: UITapGestureRecognizer?
+    private var textNoteTapRecognizer: UITapGestureRecognizer?
+
     var onSingleTap: ((CGPoint) -> Void)?
+    var textNoteAtPoint: ((CGPoint) -> UUID?)?
+    var onTextNoteTap: ((UUID) -> Void)?
+    var onViewportLayout: (() -> Void)?
     var allowsSingleTapCapture = false {
-        didSet { singleTapRecognizer?.isEnabled = allowsSingleTapCapture }
+        didSet {
+            if allowsSingleTapCapture != oldValue {
+                singleTapRecognizer?.isEnabled = allowsSingleTapCapture
+            }
+        }
     }
 
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration {
@@ -492,33 +645,21 @@ final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
     }
 
     private func setupGestures() {
-        let threeFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleThreeFingerTap))
-        threeFingerTap.numberOfTouchesRequired = 3
-        threeFingerTap.numberOfTapsRequired = 1
-        threeFingerTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        threeFingerTap.cancelsTouchesInView = false
-        threeFingerTap.delaysTouchesBegan = false
-        threeFingerTap.delegate = self
-        addGestureRecognizer(threeFingerTap)
-        threeFingerTapRecognizer = threeFingerTap
-
-        let twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTap))
-        twoFingerTap.numberOfTouchesRequired = 2
-        twoFingerTap.numberOfTapsRequired = 1
-        twoFingerTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        twoFingerTap.cancelsTouchesInView = false
-        twoFingerTap.delaysTouchesBegan = false
-        twoFingerTap.require(toFail: threeFingerTap)
-        twoFingerTap.delegate = self
-        addGestureRecognizer(twoFingerTap)
-        twoFingerTapRecognizer = twoFingerTap
-
         let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
         singleTap.numberOfTouchesRequired = 1
         singleTap.numberOfTapsRequired = 1
         singleTap.isEnabled = false
         addGestureRecognizer(singleTap)
         singleTapRecognizer = singleTap
+
+        let textNoteTap = UITapGestureRecognizer(target: self, action: #selector(handleTextNoteTap(_:)))
+        textNoteTap.name = "Trazo.textNoteTap"
+        // Finger or pointer taps edit text. The Pencil remains a drawing tool over notes.
+        textNoteTap.allowedTouchTypes = [UITouch.TouchType.direct, .indirectPointer].map { NSNumber(value: $0.rawValue) }
+        textNoteTap.delegate = self
+        addGestureRecognizer(textNoteTap)
+        drawingGestureRecognizer.require(toFail: textNoteTap)
+        textNoteTapRecognizer = textNoteTap
     }
 
     @objc private func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
@@ -527,31 +668,15 @@ final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
         onSingleTap?(CGPoint(x: pt.x / zoom, y: pt.y / zoom))
     }
 
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        if gestureRecognizer === twoFingerTapRecognizer || gestureRecognizer === threeFingerTapRecognizer {
-            return true
+    @objc private func handleTextNoteTap(_ recognizer: UITapGestureRecognizer) {
+        if let id = textNoteAtPoint?(recognizer.location(in: self)) {
+            onTextNoteTap?(id)
         }
-        return false
     }
 
-    @objc private func handleTwoFingerTap() {
-        performAfterCancellingStroke(onTwoFingerTap)
-    }
-
-    @objc private func handleThreeFingerTap() {
-        performAfterCancellingStroke(onThreeFingerTap)
-    }
-
-    /// With finger drawing on, the first finger of an undo/redo tap starts a live stroke.
-    /// Undoing while PencilKit still holds that stroke leaves its stale rendering on screen,
-    /// so the stroke is cancelled first and the action runs once PencilKit has settled.
-    private func performAfterCancellingStroke(_ action: (() -> Void)?) {
-        drawingGestureRecognizer.isEnabled = false
-        drawingGestureRecognizer.isEnabled = true
-        DispatchQueue.main.async { action?() }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === textNoteTapRecognizer else { return true }
+        return !allowsSingleTapCapture && textNoteAtPoint?(touch.location(in: self)) != nil
     }
 
     var layout = CanvasLayout() {
@@ -560,7 +685,7 @@ final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let zoom = max(0.5, zoomScale)
+        let zoom = zoomScale
         let pageSize = layout.contentSize(viewport: bounds.size, zoom: zoom)
         let scaledContentSize = CGSize(width: pageSize.width * zoom, height: pageSize.height * zoom)
         if contentSize != scaledContentSize {
@@ -570,17 +695,30 @@ final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
         if contentInset != inset {
             contentInset = inset
         }
+        onViewportLayout?()
     }
 
     /// Scrolls so `point` (in canvas points) sits near the top-left of the screen.
     func scroll(toCanvasPoint point: CGPoint) {
         layoutIfNeeded()
-        let zoom = max(0.5, zoomScale)
-        let maxX = max(-contentInset.left, contentSize.width + contentInset.right - bounds.width)
-        let maxY = max(-contentInset.top, contentSize.height + contentInset.bottom - bounds.height)
+        let zoom = zoomScale
+        scroll(toOffset: CGPoint(x: point.x * zoom, y: point.y * zoom))
+    }
+
+    /// Show the start of the paper without opening at the end of the extra scroll range.
+    func scrollToPaperStart() {
+        layoutIfNeeded()
+        scroll(toOffset: CGPoint(x: min(0, (contentSize.width - bounds.width) / 2),
+                                 y: min(0, (contentSize.height - bounds.height) / 2)))
+    }
+
+    private func scroll(toOffset offset: CGPoint) {
+        let inset = adjustedContentInset
+        let maxX = max(-inset.left, contentSize.width + inset.right - bounds.width)
+        let maxY = max(-inset.top, contentSize.height + inset.bottom - bounds.height)
         let target = CGPoint(
-            x: min(max(-contentInset.left, point.x * zoom), maxX),
-            y: min(max(-contentInset.top, point.y * zoom), maxY)
+            x: min(max(-inset.left, offset.x), maxX),
+            y: min(max(-inset.top, offset.y), maxY)
         )
         setContentOffset(target, animated: false)
     }

@@ -395,6 +395,7 @@ private struct NotebookView: View {
     @State private var drawings: [UUID: PKDrawing] = [:]
     @State private var activeLayerID: UUID = UUID()
     @State private var textNotes: [CanvasTextNote] = []
+    @State private var editingTextNoteID: UUID?
     @State private var mediaItems: [CanvasMediaItem] = []
     @State private var studyTapes: [StudyTapeItem] = []
     @State private var isLoaded = false
@@ -414,12 +415,18 @@ private struct NotebookView: View {
     @State private var exportError: String?
     @State private var draftTitle = ""
     @State private var viewportOffset: CGPoint = .zero
+    /// Zoom reported together with `viewportOffset` in the same scroll callback, so
+    /// overlays never pair a fresh offset with a stale zoom (controls.zoomScale lags a hop).
+    @State private var viewportZoom: CGFloat = 1.0
     @State private var canvasReload = CanvasReload()
     @State private var showingCanvasSettings = false
     @State private var focusMode = false
 
     @StateObject private var controls = CanvasControls()
     @AppStorage("drawWithFinger") private var drawWithFinger = true
+    @AppStorage("canvasDeskAppearance") private var deskAppearance: CanvasDeskAppearance = .automatic
+    @AppStorage("canvasDeskColorHex") private var deskColorHex = CanvasDeskAppearance.defaultCustomHex
+    @Environment(\.colorScheme) private var colorScheme
 
     private var currentPaper: Paper { notebook.paper ?? .white }
     private var currentSettings: PaperSettings { notebook.paperSettings ?? .default }
@@ -466,17 +473,22 @@ private struct NotebookView: View {
                             controls: controls,
                             paper: currentPaper,
                             paperSettings: currentSettings,
+                            deskColor: deskAppearance.color(for: currentPaper, scheme: colorScheme, customHex: deskColorHex),
                             drawWithFinger: drawWithFinger,
                             drawingChanged: { layerID, updatedDrawing in
                                 drawings[layerID] = updatedDrawing
                                 store.queuePageLayerDrawing(updatedDrawing, layerID: layerID, layers: layers, for: notebook.id, pageID: activePageID)
                             },
-                            viewportChanged: { offset, _ in
+                            viewportChanged: { offset, zoom in
                                 viewportOffset = offset
+                                viewportZoom = zoom
                             },
                             onCanvasTap: handleCanvasTap,
                             layout: canvasLayout,
-                            reload: canvasReload
+                            reload: canvasReload,
+                            textNotes: textNotes,
+                            editingTextNoteID: editingTextNoteID,
+                            onSelectTextNote: { editingTextNoteID = $0 }
                         )
                         .overlay {
                             if !mediaItems.isEmpty {
@@ -484,7 +496,7 @@ private struct NotebookView: View {
                                     items: $mediaItems,
                                     store: store,
                                     contentOffset: viewportOffset,
-                                    zoomScale: controls.zoomScale,
+                                    zoomScale: viewportZoom,
                                     onCommit: {
                                         store.setMediaItems(mediaItems, for: notebook.id, pageID: activePageID)
                                     }
@@ -495,9 +507,10 @@ private struct NotebookView: View {
                             if !textNotes.isEmpty {
                                 CanvasTextOverlay(
                                     notes: $textNotes,
+                                    editingNoteID: $editingTextNoteID,
                                     paper: currentPaper,
                                     contentOffset: viewportOffset,
-                                    zoomScale: controls.zoomScale,
+                                    zoomScale: viewportZoom,
                                     onCommit: {
                                         store.setTextNotes(textNotes, for: notebook.id, pageID: activePageID)
                                     }
@@ -507,7 +520,7 @@ private struct NotebookView: View {
                                 StudyTapeOverlay(
                                     tapes: $studyTapes,
                                     contentOffset: viewportOffset,
-                                    zoomScale: controls.zoomScale,
+                                    zoomScale: viewportZoom,
                                     onCommit: {
                                         store.setStudyTapes(studyTapes, for: notebook.id, pageID: activePageID)
                                     }
@@ -518,7 +531,7 @@ private struct NotebookView: View {
                                     controls: controls,
                                     activeDrawing: drawings[activeLayerID] ?? PKDrawing(),
                                     contentOffset: viewportOffset,
-                                    zoomScale: controls.zoomScale
+                                    zoomScale: viewportZoom
                                 )
                             }
                         }
@@ -671,6 +684,8 @@ private struct NotebookView: View {
                     set: { store.setCanvasMode($0, for: notebook.id) }
                 ),
                 drawWithFinger: $drawWithFinger,
+                deskAppearance: $deskAppearance,
+                deskColorHex: $deskColorHex,
                 pageCount: pages.count,
                 onAddPage: {
                     if let newPage = store.addPage(for: notebook.id) {
@@ -958,6 +973,16 @@ private struct NotebookView: View {
     @ViewBuilder
     private var moreActionsMenu: some View {
         Menu {
+            Button(action: controls.undo) {
+                Label("Deshacer", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(!controls.canUndo)
+            Button(action: controls.redo) {
+                Label("Rehacer", systemImage: "arrow.uturn.forward")
+            }
+            .disabled(!controls.canRedo)
+            Divider()
+
             Button {
                 let spot = visibleCanvasPoint(dx: 120, dy: 140)
                 let note = CanvasTextNote(
@@ -1151,6 +1176,7 @@ private struct NotebookView: View {
         do {
             controls.selectedLassoIndices = []
             store.setActivePage(pageID, for: notebook.id)
+            if activePageID != pageID { editingTextNoteID = nil }
             activePageID = pageID
             let state = try store.pageLayerState(for: notebook.id, pageID: pageID)
             layers = state.layers
@@ -1206,14 +1232,14 @@ private struct NotebookView: View {
             pages = store.pages(for: notebook.id)
         }
 
-        var scrollTarget: CGPoint? = nil
+        var scrollTarget: CanvasReload.ScrollTarget?
         if scroll {
             if mode == .infinite {
-                scrollTarget = contentBounds.isNull
+                scrollTarget = .point(contentBounds.isNull
                     ? target
-                    : CGPoint(x: contentBounds.minX - 60, y: contentBounds.minY - 60)
+                    : CGPoint(x: contentBounds.minX - 60, y: contentBounds.minY - 60))
             } else {
-                scrollTarget = CGPoint(x: -10_000, y: -10_000) // clamped to the top-left
+                scrollTarget = .paperStart
             }
         }
         canvasReload = CanvasReload(token: canvasReload.token + 1, scrollTo: scrollTarget)
@@ -1221,7 +1247,7 @@ private struct NotebookView: View {
 
     /// A point on the canvas near the top-left of what is on screen.
     private func visibleCanvasPoint(dx: CGFloat, dy: CGFloat) -> CGPoint {
-        let zoom = max(0.5, controls.zoomScale)
+        let zoom = max(0.5, viewportZoom)
         return CGPoint(x: max(0, (viewportOffset.x + dx) / zoom), y: max(0, (viewportOffset.y + dy) / zoom))
     }
 
