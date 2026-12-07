@@ -2,6 +2,47 @@ import XCTest
 
 final class NotebookTests: XCTestCase {
     @MainActor
+    func testBrushHUDTogglesRepeatedlyWithOneTap() {
+        let app = XCUIApplication()
+        app.launch()
+
+        let create = app.buttons["Nuevo cuaderno"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+
+        let brushes = app.buttons["Pinceles"].firstMatch
+        XCTAssertTrue(brushes.waitForExistence(timeout: 5))
+        brushes.tap()
+        let inkCategory = app.buttons["Tinta"].firstMatch
+        XCTAssertTrue(inkCategory.waitForExistence(timeout: 5))
+        inkCategory.tap()
+        let preset = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Tinta micro")).firstMatch
+        XCTAssertTrue(preset.waitForExistence(timeout: 5))
+        preset.tap()
+
+        let toggle = app.buttons["brushHUD.toggle"]
+        let collapsedLabel = "Mostrar grosor y opacidad"
+        let expandedLabel = "Ocultar grosor y opacidad"
+        let expanded = NSPredicate(format: "label == %@", expandedLabel)
+        let collapsed = NSPredicate(format: "label == %@", collapsedLabel)
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        if toggle.label == collapsedLabel {
+            toggle.tap()
+            XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expanded, object: toggle)],
+                                         timeout: 3) == .completed)
+        }
+
+        for _ in 0..<3 {
+            toggle.tap()
+            XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: collapsed, object: toggle)],
+                                         timeout: 3) == .completed)
+            toggle.tap()
+            XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expanded, object: toggle)],
+                                         timeout: 3) == .completed)
+        }
+    }
+
+    @MainActor
     func testCreateDrawAndReopenNotebook() {
         let app = XCUIApplication()
         app.launch()

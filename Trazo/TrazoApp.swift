@@ -570,15 +570,15 @@ private struct NotebookView: View {
                             .accessibilityValue(active.name)
                         }
                     }
-                    .overlay {
-                        if showingBrushPanel && !focusMode {
-                            MovableBrushAdjustments(controls: controls)
-                        }
-                    }
                     .overlay(alignment: .bottom) {
                         if showingBrushPanel && !focusMode {
                             BrushPanel(controls: controls)
                                 .padding(.bottom, 12)
+                        }
+                    }
+                    .overlay {
+                        if showingBrushPanel && !focusMode {
+                            MovableBrushAdjustments(controls: controls)
                         }
                     }
                     .overlay(alignment: .topTrailing) {

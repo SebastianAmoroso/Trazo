@@ -1,15 +1,11 @@
 import SwiftUI
 import UIKit
 
-/// Floating size/opacity HUD that the user can drag anywhere over the canvas
-/// (by its grip) and collapse into a small button. Position (as a fraction of
-/// the canvas, so it survives rotation) and collapsed state are remembered.
-///
-/// Its touch targets are UIKit views (`HUDTouchHandle`): SwiftUI gestures over
-/// the PencilKit canvas compete with the canvas's own recognizers, which made
-/// taps get lost and the canvas scroll while the HUD was being dragged.
+/// Floating size and opacity controls with a dedicated grip and a persistent toggle.
 struct MovableBrushAdjustments: View {
     @ObservedObject var controls: CanvasControls
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // -1 means "never moved": use the default spot on the trailing edge.
     @AppStorage("brushHUD.centerX") private var storedFractionX = -1.0
@@ -18,102 +14,130 @@ struct MovableBrushAdjustments: View {
 
     @State private var dragTranslation: CGSize = .zero
     @State private var isMoving = false
-    @State private var expandedSize = CGSize(width: 50, height: 300)
 
     private let edgeInset: CGFloat = 10
-    private let collapsedDiameter: CGFloat = 44
+    private let gripHeight: CGFloat = 30
+    private let buttonSize: CGFloat = 44
+    private let controlSpacing: CGFloat = 12
+    private let controlPadding: CGFloat = 6
 
-    private var currentSize: CGSize {
-        collapsed ? CGSize(width: collapsedDiameter, height: collapsedDiameter) : expandedSize
+    private var trackHeight: CGFloat {
+        if TrazoDevice.isPhone {
+            return verticalSizeClass == .compact ? 60 : 84
+        }
+        return verticalSizeClass == .compact ? 74 : 108
+    }
+
+    private var controlsHeight: CGFloat {
+        2 * VerticalHUDControl.height(forTrack: trackHeight) + 1 + 2 * controlSpacing + 2 * controlPadding
     }
 
     var body: some View {
         GeometryReader { geo in
             let container = geo.size
-            let base = restingCenter(in: container)
+            let padding: CGFloat = collapsed ? 4 : 8
+            let horizontalPadding: CGFloat = collapsed ? 3 : 8
+            let visibleControlsHeight = collapsed ? 0 : controlsHeight
+            let size = CGSize(width: buttonSize + 2 * horizontalPadding,
+                              height: gripHeight + visibleControlsHeight + buttonSize + 2 * padding)
+            let base = restingCenter(in: container, panelSize: size)
             let center = clamp(
                 CGPoint(x: base.x + dragTranslation.width, y: base.y + dragTranslation.height),
-                in: container
+                in: container, panelSize: size
             )
 
-            content(container: container)
-                .scaleEffect(isMoving ? 1.04 : 1)
-                .position(center)
-        }
-    }
-
-    @ViewBuilder
-    private func content(container: CGSize) -> some View {
-        if collapsed {
-            Image(systemName: "slider.vertical.3")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(isMoving ? TrazoTheme.accentColor : .primary)
-                .frame(width: collapsedDiameter, height: collapsedDiameter)
-                .trazoGlass(Circle())
-                .overlay { touchHandle(container: container, onTap: expand) }
-                .accessibilityElement()
-                .accessibilityLabel("Mostrar grosor y opacidad")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { expand() }
-        } else {
-            BrushAdjustments(
-                controls: controls,
-                grip: AnyView(
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(isMoving ? TrazoTheme.accentColor : .secondary)
-                        .frame(width: 44, height: 30)
-                        .overlay { touchHandle(container: container, onTap: nil) }
-                        .accessibilityLabel("Mover ajustes del pincel")
-                ),
-                collapseButton: AnyView(
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 30)
-                        .overlay { HUDTouchHandle(onTap: collapse, onPan: nil) }
-                        .accessibilityElement()
-                        .accessibilityLabel("Ocultar grosor y opacidad")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { collapse() }
-                )
-            )
-            .background {
-                GeometryReader { proxy in
-                    Color.clear
-                        .onAppear { expandedSize = proxy.size }
-                        .onChange(of: proxy.size) { expandedSize = $0 }
-                }
+            VStack(spacing: 0) {
+                gripView(container: container, panelSize: size)
+                brushControls
+                    .frame(height: controlsHeight)
+                    .frame(height: visibleControlsHeight)
+                    .clipped()
+                    .opacity(collapsed ? 0 : 1)
+                    .allowsHitTesting(!collapsed)
+                    .accessibilityHidden(collapsed)
+                HUDBrushToggle(collapsed: collapsed) { collapsed.toggle() }
+                    .frame(width: buttonSize, height: buttonSize)
             }
+            .frame(width: size.width, height: size.height)
+            .trazoGlass(Capsule())
+            .scaleEffect(isMoving ? 1.04 : 1)
+            .position(center)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: collapsed)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Ajustes del pincel")
         }
     }
 
-    private func touchHandle(container: CGSize, onTap: (() -> Void)?) -> HUDTouchHandle {
-        HUDTouchHandle(onTap: onTap) { phase, translation in
+    private var brushControls: some View {
+        VStack(spacing: controlSpacing) {
+            VerticalHUDControl(
+                title: "Grosor",
+                icon: "circle.fill",
+                iconScale: min(1.3, max(0.55, sqrt(controls.width) * 0.28)),
+                value: brushValue(\CanvasControls.width),
+                range: controls.widthRange,
+                reading: controls.width.formatted(.number.precision(.fractionLength(1))) + " pt",
+                trackHeight: trackHeight
+            )
+
+            Divider()
+                .frame(width: 24, height: 1)
+                .opacity(0.6)
+
+            VerticalHUDControl(
+                title: "Opacidad",
+                icon: "drop.fill",
+                iconScale: 1.0,
+                value: brushValue(\CanvasControls.opacity),
+                range: 0.05...1.0,
+                reading: controls.opacity.formatted(.percent.precision(.fractionLength(0))),
+                trackHeight: trackHeight
+            )
+        }
+        .padding(.vertical, controlPadding)
+    }
+
+    private func brushValue(_ property: ReferenceWritableKeyPath<CanvasControls, Double>) -> Binding<Double> {
+        Binding(
+            get: { controls[keyPath: property] },
+            set: { value in
+                controls.useTrazoBrush()
+                controls[keyPath: property] = value
+            }
+        )
+    }
+
+    private func gripView(container: CGSize, panelSize: CGSize) -> some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(isMoving ? TrazoTheme.accentColor : .secondary)
+            .frame(width: buttonSize, height: gripHeight)
+            .overlay { panHandle(container: container, panelSize: panelSize) }
+            .accessibilityLabel("Mover ajustes del pincel")
+    }
+
+    private func panHandle(container: CGSize, panelSize: CGSize) -> HUDPanHandle {
+        HUDPanHandle { phase, translation in
             var transaction = Transaction()
             transaction.disablesAnimations = true
-            switch phase {
-            case .changed:
-                withTransaction(transaction) {
+            withTransaction(transaction) {
+                switch phase {
+                case .changed:
                     dragTranslation = translation
                     isMoving = true
-                }
-            case .ended:
-                let base = restingCenter(in: container)
-                let final = clamp(
-                    CGPoint(x: base.x + translation.width, y: base.y + translation.height),
-                    in: container
-                )
-                withTransaction(transaction) {
+                case .ended:
+                    let base = restingCenter(in: container, panelSize: panelSize)
+                    let final = clamp(
+                        CGPoint(x: base.x + translation.width, y: base.y + translation.height),
+                        in: container, panelSize: panelSize
+                    )
                     if container.width > 0, container.height > 0 {
                         storedFractionX = Double(final.x / container.width)
                         storedFractionY = Double(final.y / container.height)
                     }
                     dragTranslation = .zero
                     isMoving = false
-                }
-            case .cancelled:
-                withTransaction(transaction) {
+                case .cancelled:
                     dragTranslation = .zero
                     isMoving = false
                 }
@@ -121,82 +145,84 @@ struct MovableBrushAdjustments: View {
         }
     }
 
-    private func restingCenter(in container: CGSize) -> CGPoint {
+    private func restingCenter(in container: CGSize, panelSize: CGSize) -> CGPoint {
         let point: CGPoint
         if storedFractionX >= 0, storedFractionY >= 0 {
             point = CGPoint(x: storedFractionX * container.width, y: storedFractionY * container.height)
         } else {
-            point = CGPoint(x: container.width - edgeInset - currentSize.width / 2, y: container.height / 2)
+            point = CGPoint(x: container.width - edgeInset - panelSize.width / 2, y: container.height / 2)
         }
-        return clamp(point, in: container)
+        return clamp(point, in: container, panelSize: panelSize)
     }
 
-    private func clamp(_ point: CGPoint, in container: CGSize) -> CGPoint {
-        let halfW = currentSize.width / 2 + 6
-        let halfH = currentSize.height / 2 + 6
+    private func clamp(_ point: CGPoint, in container: CGSize, panelSize: CGSize) -> CGPoint {
+        let halfWidth = min(container.width / 2, panelSize.width / 2 + 6)
+        let halfHeight = min(container.height / 2, panelSize.height / 2 + 6)
         return CGPoint(
-            x: min(max(point.x, halfW), max(halfW, container.width - halfW)),
-            y: min(max(point.y, halfH), max(halfH, container.height - halfH))
+            x: min(max(point.x, halfWidth), container.width - halfWidth),
+            y: min(max(point.y, halfHeight), container.height - halfHeight)
         )
-    }
-
-    private func expand() {
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { collapsed = false }
-    }
-
-    private func collapse() {
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { collapsed = true }
     }
 }
 
-/// Transparent UIKit touch target with a real tap and/or pan recognizer. Being
-/// the hit-tested view, it owns the touch, so the canvas below never sees it.
-struct HUDTouchHandle: UIViewRepresentable {
+/// A native button owns its touch above PencilKit, independently of the drag grip.
+private struct HUDBrushToggle: UIViewRepresentable {
+    let collapsed: Bool
+    var onToggle: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.accessibilityIdentifier = "brushHUD.toggle"
+        button.addTarget(context.coordinator, action: #selector(Coordinator.toggle), for: .primaryActionTriggered)
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        context.coordinator.onToggle = onToggle
+        let symbol = collapsed ? "slider.vertical.3" : "chevron.down"
+        let configuration = UIImage.SymbolConfiguration(pointSize: collapsed ? 15 : 12,
+                                                        weight: collapsed ? .semibold : .bold)
+        button.setImage(UIImage(systemName: symbol, withConfiguration: configuration), for: .normal)
+        button.tintColor = collapsed ? .label : .secondaryLabel
+        button.accessibilityLabel = collapsed ? "Mostrar grosor y opacidad" : "Ocultar grosor y opacidad"
+    }
+
+    final class Coordinator: NSObject {
+        var onToggle: (() -> Void)?
+
+        @objc func toggle() {
+            onToggle?()
+        }
+    }
+}
+
+/// Transparent UIKit drag target. Being the hit-tested view, it owns the touch,
+/// so the canvas below never scrolls while the HUD is being moved.
+struct HUDPanHandle: UIViewRepresentable {
     enum Phase { case changed, ended, cancelled }
 
-    var onTap: (() -> Void)?
-    var onPan: ((Phase, CGSize) -> Void)?
+    var onPan: (Phase, CGSize) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .clear
-        view.isUserInteractionEnabled = true
-
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
         pan.maximumNumberOfTouches = 1
         view.addGestureRecognizer(pan)
-        context.coordinator.pan = pan
-
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
-        view.addGestureRecognizer(tap)
-        context.coordinator.tap = tap
-
-        update(context.coordinator)
+        context.coordinator.onPan = onPan
         return view
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
-        update(context.coordinator)
-    }
-
-    private func update(_ coordinator: Coordinator) {
-        coordinator.onTap = onTap
-        coordinator.onPan = onPan
-        coordinator.tap?.isEnabled = onTap != nil
-        coordinator.pan?.isEnabled = onPan != nil
+        context.coordinator.onPan = onPan
     }
 
     final class Coordinator: NSObject {
-        var onTap: (() -> Void)?
         var onPan: ((Phase, CGSize) -> Void)?
-        weak var tap: UITapGestureRecognizer?
-        weak var pan: UIPanGestureRecognizer?
-
-        @objc func handleTap() {
-            onTap?()
-        }
 
         @objc func handlePan(_ recognizer: UIPanGestureRecognizer) {
             // Measure in the window: the handle itself moves with the finger.
@@ -216,73 +242,6 @@ struct HUDTouchHandle: UIViewRepresentable {
     }
 }
 
-struct BrushAdjustments: View {
-    @ObservedObject var controls: CanvasControls
-    var grip: AnyView? = nil
-    var collapseButton: AnyView? = nil
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-
-    private var trackHeight: CGFloat {
-        if TrazoDevice.isPhone {
-            return verticalSizeClass == .compact ? 60 : 84
-        }
-        return verticalSizeClass == .compact ? 74 : 108
-    }
-
-    var body: some View {
-        VStack(spacing: 12) {
-            if let grip {
-                grip
-                    .padding(.bottom, -6)
-            }
-
-            VerticalHUDControl(
-                title: "Grosor",
-                icon: "circle.fill",
-                iconScale: min(1.3, max(0.55, sqrt(controls.width) * 0.28)),
-                value: brushValue(\CanvasControls.width),
-                range: controls.widthRange,
-                reading: controls.width.formatted(.number.precision(.fractionLength(1))) + " pt",
-                trackHeight: trackHeight
-            )
-
-            Divider()
-                .frame(width: 24)
-                .opacity(0.6)
-
-            VerticalHUDControl(
-                title: "Opacidad",
-                icon: "drop.fill",
-                iconScale: 1.0,
-                value: brushValue(\CanvasControls.opacity),
-                range: 0.05...1.0,
-                reading: controls.opacity.formatted(.percent.precision(.fractionLength(0))),
-                trackHeight: trackHeight
-            )
-
-            if let collapseButton {
-                collapseButton
-                    .padding(.top, -6)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 12)
-        .trazoGlass(Capsule())
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Ajustes del pincel")
-    }
-
-    private func brushValue(_ property: ReferenceWritableKeyPath<CanvasControls, Double>) -> Binding<Double> {
-        Binding(
-            get: { controls[keyPath: property] },
-            set: { value in
-                controls.useTrazoBrush()
-                controls[keyPath: property] = value
-            }
-        )
-    }
-}
-
 private struct VerticalHUDControl: View {
     let title: String
     let icon: String
@@ -294,18 +253,26 @@ private struct VerticalHUDControl: View {
 
     @State private var isDragging = false
 
+    static let iconHeight: CGFloat = 18
+    static let readingHeight: CGFloat = 12
+    static let spacing: CGFloat = 6
+
+    static func height(forTrack trackHeight: CGFloat) -> CGFloat {
+        iconHeight + trackHeight + readingHeight + 2 * spacing
+    }
+
     private var progress: CGFloat {
         let span = max(0.0001, range.upperBound - range.lowerBound)
         return CGFloat(min(1, max(0, (value - range.lowerBound) / span)))
     }
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: Self.spacing) {
             Image(systemName: icon)
                 .font(.system(size: 11, weight: .semibold))
                 .scaleEffect(iconScale)
                 .foregroundStyle(isDragging ? TrazoTheme.accentColor : .primary)
-                .frame(width: 22, height: 18)
+                .frame(width: 22, height: Self.iconHeight)
                 .accessibilityHidden(true)
 
             GeometryReader { geo in
@@ -369,7 +336,7 @@ private struct VerticalHUDControl: View {
                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
-                .frame(width: 40)
+                .frame(width: 40, height: Self.readingHeight)
                 .foregroundStyle(isDragging ? TrazoTheme.accentColor : .secondary)
                 .accessibilityHidden(true)
         }
