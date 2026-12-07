@@ -240,15 +240,52 @@ struct LayersPanel: View {
 private struct LayerThumbnail: View {
     let drawing: PKDrawing
     let paper: Paper
+    @State private var image: UIImage?
 
     var body: some View {
         ZStack {
             Color(uiColor: paper.color)
-            if !drawing.strokes.isEmpty {
-                Image(uiImage: drawing.image(from: CGRect(x: 0, y: 0, width: 840, height: 1200), scale: 0.25))
+            if let image {
+                Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
             }
         }
+        .task(id: "\(drawing.strokes.count)|\(drawing.bounds)") {
+            image = LayerThumbnailRenderer.render(drawing)
+        }
+    }
+}
+
+/// Never hand a PencilKit image straight to SwiftUI: on iOS 16, `Image(uiImage:)` with the
+/// image `PKDrawing.image` returns (empty, or in a format CoreUI rejects) throws and the app
+/// crashes when the layers panel opens. Redraw the ink into a plain 8-bit bitmap instead,
+/// framed on the strokes so ink anywhere on the page shows up.
+enum LayerThumbnailRenderer {
+    static let size = CGSize(width: 44, height: 32)
+
+    static func render(_ drawing: PKDrawing) -> UIImage? {
+        let bounds = drawing.bounds
+        guard !drawing.strokes.isEmpty, !bounds.isEmpty, !bounds.isInfinite,
+              bounds.width.isFinite, bounds.height.isFinite else { return nil }
+
+        let aspect = size.width / size.height
+        let captureWidth = max(84, bounds.width * 1.15, bounds.height * 1.15 * aspect)
+        let captureHeight = captureWidth / aspect
+        let crop = CGRect(x: bounds.midX - captureWidth / 2, y: bounds.midY - captureHeight / 2,
+                          width: captureWidth, height: captureHeight)
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = false
+        format.preferredRange = .standard
+        let destination = CGRect(origin: .zero, size: size)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+                drawing.image(from: crop, scale: size.width * format.scale / crop.width)
+                    .draw(in: destination)
+            }
+        }
+        return image.cgImage == nil ? nil : image
     }
 }
