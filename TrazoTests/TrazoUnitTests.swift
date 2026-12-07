@@ -4,6 +4,67 @@ import PencilKit
 
 final class TrazoUnitTests: XCTestCase {
     @MainActor
+    func testExtendedSheetKeepsItsPageWidthInLayoutAndPDF() throws {
+        let regular = CanvasLayout(mode: .pages)
+        let extended = CanvasLayout(mode: .pages, pageHeight: 1637)
+        let viewport = CGSize(width: 900, height: 800)
+        let size = extended.contentSize(viewport: viewport, zoom: 2)
+        XCTAssertEqual(size.width, CanvasLayout.pageSize.width)
+        XCTAssertEqual(size.height, 1637)
+        XCTAssertEqual(NotebookPage(pageExtensionCount: 1).height, CanvasLayout.pageSize.height * 1.5)
+
+        let pages = [regular, extended].map { layout in
+            ExportHelper.PageContent(layers: [], drawings: [:], textNotes: [],
+                                     region: ExportHelper.exportRect(layout: layout, layers: [], drawings: [:],
+                                                                     textNotes: [], mediaItems: []))
+        }
+        let data = ExportHelper.renderPDF(pages: pages, paper: .white, settings: .default)
+        let provider = try XCTUnwrap(CGDataProvider(data: data as CFData))
+        let pdf = try XCTUnwrap(CGPDFDocument(provider))
+        XCTAssertEqual(pdf.numberOfPages, 2)
+        XCTAssertEqual(pdf.page(at: 1)?.getBoxRect(.mediaBox).size, CanvasLayout.pageSize)
+        XCTAssertEqual(pdf.page(at: 2)?.getBoxRect(.mediaBox).size, size)
+    }
+
+    @MainActor
+    func testHistoryGesturesUseFingerTapsAndLeaveAnActiveStrokeAlone() throws {
+        let canvas = WritingSurface()
+        let controls = CanvasControls()
+        controls.canvas = canvas
+        let coordinator = InkCanvas.Coordinator(controls: controls, drawingChanged: { _, _ in },
+                                                viewportChanged: nil, onCanvasTap: nil)
+        controls.activeHistoryLayerID = coordinator.activeLayerID
+        canvas.isUsingDrawingTool = { coordinator.isUsingTool }
+
+        let undo = try XCTUnwrap(canvas.gestureRecognizers?.first { $0.name == "Trazo.historyTap.2" } as? UITapGestureRecognizer)
+        let redo = try XCTUnwrap(canvas.gestureRecognizers?.first { $0.name == "Trazo.historyTap.3" } as? UITapGestureRecognizer)
+        XCTAssertEqual(undo.numberOfTouchesRequired, 2)
+        XCTAssertEqual(redo.numberOfTouchesRequired, 3)
+        for tap in [undo, redo] {
+            XCTAssertEqual(tap.numberOfTapsRequired, 1)
+            XCTAssertEqual(tap.allowedTouchTypes, [NSNumber(value: UITouch.TouchType.direct.rawValue)])
+            XCTAssertTrue(canvas.gestureRecognizerShouldBegin(tap))
+        }
+
+        let stroke = makeStroke(points: [CGPoint(x: 10, y: 12), CGPoint(x: 20, y: 23)])
+        controls.recordHistoryStep(previous: PKDrawing(), for: coordinator.activeLayerID)
+        canvas.drawing = PKDrawing(strokes: [stroke])
+        coordinator.canvasViewDidBeginUsingTool(canvas)
+        let drawingWasEnabled = canvas.drawingGestureRecognizer.isEnabled
+        XCTAssertFalse(canvas.gestureRecognizerShouldBegin(undo))
+        XCTAssertFalse(canvas.gestureRecognizerShouldBegin(redo))
+        coordinator.performHistoryGesture(.undo)
+        XCTAssertEqual(canvas.drawing.strokes.count, 1)
+        XCTAssertEqual(canvas.drawingGestureRecognizer.isEnabled, drawingWasEnabled)
+
+        coordinator.canvasViewDidEndUsingTool(canvas)
+        coordinator.performHistoryGesture(.undo)
+        XCTAssertEqual(canvas.drawing.strokes.count, 0)
+        coordinator.performHistoryGesture(.redo)
+        XCTAssertEqual(canvas.drawing.strokes.count, 1)
+    }
+
+    @MainActor
     func testCanvasBackgroundColorOnlyPaintsOutsideThePaper() throws {
         var settings = PaperSettings.default
         settings.pattern = .blank

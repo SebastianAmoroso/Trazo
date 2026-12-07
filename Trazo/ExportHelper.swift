@@ -43,7 +43,7 @@ enum ExportHelper {
     ) -> CGRect {
         switch layout.mode {
         case .pages:
-            return CGRect(origin: .zero, size: CanvasLayout.pageSize)
+            return CGRect(origin: .zero, size: layout.pagedSize)
         case .sheet:
             return CGRect(origin: .zero, size: canvasSize(layers: layers, drawings: drawings, textNotes: textNotes, mediaItems: mediaItems))
         case .infinite:

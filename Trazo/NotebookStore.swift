@@ -132,6 +132,15 @@ struct NotebookPage: Identifiable, Codable, Equatable {
     var contentOrigin: CGPoint?
     var isBookmarked: Bool?
     var studyTapes: [StudyTapeItem]?
+    /// Retains the height of pages extended by the earlier half-page control.
+    var pageExtensionCount: Int?
+    var extendedHeight: CGFloat?
+
+    var height: CGFloat {
+        let base = CanvasLayout.pageSize.height
+        if let extendedHeight, extendedHeight.isFinite { return max(base, extendedHeight) }
+        return base + CGFloat(max(0, pageExtensionCount ?? 0)) * base / 2
+    }
 
     init(
         id: UUID = UUID(),
@@ -140,7 +149,9 @@ struct NotebookPage: Identifiable, Codable, Equatable {
         textNotes: [CanvasTextNote] = [],
         mediaItems: [CanvasMediaItem] = [],
         isBookmarked: Bool? = nil,
-        studyTapes: [StudyTapeItem]? = nil
+        studyTapes: [StudyTapeItem]? = nil,
+        pageExtensionCount: Int? = nil,
+        extendedHeight: CGFloat? = nil
     ) {
         self.id = id
         self.layers = layers
@@ -149,6 +160,8 @@ struct NotebookPage: Identifiable, Codable, Equatable {
         self.mediaItems = mediaItems
         self.isBookmarked = isBookmarked
         self.studyTapes = studyTapes
+        self.pageExtensionCount = pageExtensionCount
+        self.extendedHeight = extendedHeight
     }
 }
 
@@ -581,6 +594,31 @@ final class NotebookStore: ObservableObject {
         return commitLibrary(updated) ? newPage : nil
     }
 
+    func resizePage(_ pageID: UUID, to height: CGFloat, for notebookID: UUID) -> Bool {
+        guard height.isFinite, height >= CanvasLayout.pageSize.height,
+              let index = notebooks.firstIndex(where: { $0.id == notebookID && $0.canvasMode == .pages }),
+              var pages = notebooks[index].pages,
+              let pageIndex = pages.firstIndex(where: { $0.id == pageID }) else { return false }
+        let page = pages[pageIndex]
+        if height == page.height { return true }
+        if height < page.height {
+            do {
+                let state = try pageLayerState(for: notebookID, pageID: pageID)
+                let minimum = CanvasContent.minimumPageHeight(drawings: state.drawings.values, notes: page.textNotes,
+                                                              media: page.mediaItems, tapes: page.studyTapes ?? [])
+                guard height >= minimum else { return false }
+            } catch {
+                saveError = "No se pudo comprobar el contenido de la hoja. \(error.localizedDescription)"
+                return false
+            }
+        }
+        pages[pageIndex].extendedHeight = height
+        var updated = notebooks
+        updated[index].pages = pages
+        updated[index].updatedAt = Date()
+        return commitLibrary(updated)
+    }
+
     func duplicatePage(_ pageID: UUID, for id: UUID) -> NotebookPage? {
         guard !pages(for: id).isEmpty,
               let index = notebooks.firstIndex(where: { $0.id == id }),
@@ -625,7 +663,8 @@ final class NotebookStore: ObservableObject {
         }
         var copy = NotebookPage(layers: layers, activeLayerID: activeLayerID,
                                 textNotes: page.textNotes, mediaItems: page.mediaItems,
-                                isBookmarked: page.isBookmarked, studyTapes: page.studyTapes)
+                                isBookmarked: page.isBookmarked, studyTapes: page.studyTapes,
+                                pageExtensionCount: page.pageExtensionCount, extendedHeight: page.extendedHeight)
         copy.contentOrigin = page.contentOrigin
         return copy
     }

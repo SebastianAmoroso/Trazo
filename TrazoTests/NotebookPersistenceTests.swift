@@ -21,6 +21,67 @@ final class NotebookPersistenceTests: XCTestCase {
     }
 
     @MainActor
+    func testPageExtensionsPersistAndStayWithTheirPage() throws {
+        let directory = try temporaryLibrary()
+        let store = NotebookStore(directory: directory)
+        let notebook = try XCTUnwrap(store.createNotebook())
+        let first = try XCTUnwrap(store.pages(for: notebook.id).first)
+        XCTAssertFalse(store.resizePage(first.id, to: 1637, for: notebook.id))
+        store.setCanvasMode(.pages, for: notebook.id)
+        let second = try XCTUnwrap(store.addPage(for: notebook.id))
+
+        XCTAssertTrue(store.resizePage(first.id, to: 1637, for: notebook.id))
+        XCTAssertTrue(store.resizePage(first.id, to: 2139, for: notebook.id))
+        let layer = try XCTUnwrap(first.layers.first)
+        let ink = drawing().transformed(using: CGAffineTransform(translationX: 0, y: 1800))
+        store.queuePageLayerDrawing(ink, layerID: layer.id, layers: first.layers, for: notebook.id, pageID: first.id)
+        XCTAssertFalse(store.resizePage(first.id, to: 1600, for: notebook.id))
+        store.flushDrawings()
+        let copy = try XCTUnwrap(store.duplicatePage(first.id, for: notebook.id))
+
+        let reopened = NotebookStore(directory: directory)
+        let pages = reopened.pages(for: notebook.id)
+        XCTAssertEqual(pages.first { $0.id == first.id }?.height, 2139)
+        XCTAssertEqual(pages.first { $0.id == copy.id }?.height, 2139)
+        XCTAssertEqual(pages.first { $0.id == second.id }?.height, CanvasLayout.pageSize.height)
+        let copiedInk = try reopened.pageLayerState(for: notebook.id, pageID: copy.id).drawings.values.first
+        XCTAssertEqual(copiedInk?.bounds, ink.bounds)
+    }
+
+    @MainActor
+    func testLegacyExtendedPageCanShrinkToItsContentAndStandardHeight() throws {
+        let directory = try temporaryLibrary()
+        let original = NotebookStore(directory: directory)
+        let notebook = try XCTUnwrap(original.createNotebook())
+        let page = try XCTUnwrap(original.pages(for: notebook.id).first)
+        original.setCanvasMode(.pages, for: notebook.id)
+        var stored = original.notebooks
+        stored[0].pages?[0].pageExtensionCount = 2
+        try NotebookIndex.write(stored, replacing: original.notebooks, to: directory.appending(path: "notebooks.json"))
+
+        let store = NotebookStore(directory: directory)
+        XCTAssertEqual(store.pages(for: notebook.id).first?.height, 2376)
+        let note = CanvasTextNote(text: "Primera línea\nSegunda línea\nTercera línea\nCuarta línea", y: 1530)
+        let media = CanvasMediaItem(filename: "test.png", y: 1660, height: 40)
+        let tape = StudyTapeItem(x: 50, y: 1750, height: 40)
+        store.setTextNotes([note], for: notebook.id, pageID: page.id)
+        store.setMediaItems([media], for: notebook.id, pageID: page.id)
+        store.setStudyTapes([tape], for: notebook.id, pageID: page.id)
+
+        XCTAssertFalse(store.resizePage(page.id, to: 1780, for: notebook.id))
+        XCTAssertTrue(store.resizePage(page.id, to: 1790, for: notebook.id))
+        store.setStudyTapes([], for: notebook.id, pageID: page.id)
+        XCTAssertFalse(store.resizePage(page.id, to: 1699, for: notebook.id))
+        store.setMediaItems([], for: notebook.id, pageID: page.id)
+        XCTAssertFalse(store.resizePage(page.id, to: 1580, for: notebook.id))
+        store.setTextNotes([], for: notebook.id, pageID: page.id)
+        XCTAssertTrue(store.resizePage(page.id, to: CanvasLayout.pageSize.height, for: notebook.id))
+
+        let reopened = NotebookStore(directory: directory)
+        XCTAssertEqual(reopened.pages(for: notebook.id).first?.height, CanvasLayout.pageSize.height)
+    }
+
+    @MainActor
     func testLegacyMigrationKeepsOriginalInkVisible() throws {
         let directory = try temporaryLibrary()
         let store = NotebookStore(directory: directory)

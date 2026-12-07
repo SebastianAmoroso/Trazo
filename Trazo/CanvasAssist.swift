@@ -205,19 +205,21 @@ enum CanvasColorSampler {
         )
     }
 
-    /// Performs a fast scanline flood-fill on a 1x scale rendering of the active layer's ink
-    /// and returns a transparent PNG image covering the filled region.
+    /// Fills a bounded raster of the active ink and returns a transparent image for the canvas region.
     static func floodFill(at point: CGPoint, fillColor: UIColor, in drawing: PKDrawing, canvasSize: CGSize) -> UIImage? {
-        let width = Int(canvasSize.width)
-        let height = Int(canvasSize.height)
-        guard width > 0, height > 0 else { return nil }
-        let startX = Int(point.x)
-        let startY = Int(point.y)
-        guard startX >= 0, startY >= 0, startX < width, startY < height else { return nil }
-
         let rect = CGRect(origin: .zero, size: canvasSize)
-        let inkImage = drawing.image(from: rect, scale: 1.0)
+        guard canvasSize.width > 0, canvasSize.height > 0, canvasSize.width.isFinite,
+              canvasSize.height.isFinite, rect.contains(point) else { return nil }
+        // Extended sheets can be much taller than the visible viewport. Bound both pixel count and dimensions.
+        let scale = min(1, sqrt(2_000_000 / (canvasSize.width * canvasSize.height)),
+                        4_096 / max(canvasSize.width, canvasSize.height))
+        guard scale > 0 else { return nil }
+        let inkImage = drawing.image(from: rect, scale: scale)
         guard let cgInk = inkImage.cgImage else { return nil }
+        let width = cgInk.width
+        let height = cgInk.height
+        let startX = min(width - 1, Int(point.x * CGFloat(width) / canvasSize.width))
+        let startY = min(height - 1, Int(point.y * CGFloat(height) / canvasSize.height))
 
         var srcPixels = [UInt8](repeating: 0, count: width * height * 4)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -230,7 +232,7 @@ enum CanvasColorSampler {
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
-        srcCtx.draw(cgInk, in: rect)
+        srcCtx.draw(cgInk, in: CGRect(x: 0, y: 0, width: width, height: height))
 
         let seedIdx = (startY * width + startX) * 4
         // Don't fill if tapping directly on an opaque stroke
@@ -275,7 +277,7 @@ enum CanvasColorSampler {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ), let outCG = outCtx.makeImage() else { return nil }
 
-        return UIImage(cgImage: outCG, scale: 1.0, orientation: .up)
+        return UIImage(cgImage: outCG, scale: scale, orientation: .up)
     }
 }
 

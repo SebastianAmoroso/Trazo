@@ -1,6 +1,11 @@
 import SwiftUI
 import PencilKit
 
+enum CanvasHistoryGesture: Int, CaseIterable {
+    case undo = 2
+    case redo = 3
+}
+
 /// Asks the canvas to reload the active layer's drawing (after content was moved between
 /// canvas modes) and optionally reposition the viewport.
 struct CanvasReload: Equatable {
@@ -64,6 +69,12 @@ struct InkCanvas: UIViewRepresentable {
         container.syncTextNotes(textNotes, editing: editingTextNoteID, isDark: paper.isDark)
         canvas.onTextNoteTap = onSelectTextNote
         canvas.delegate = context.coordinator
+        canvas.onHistoryTap = { [weak coordinator = context.coordinator] gesture in
+            coordinator?.performHistoryGesture(gesture)
+        }
+        canvas.isUsingDrawingTool = { [weak coordinator = context.coordinator] in
+            coordinator?.isUsingTool ?? false
+        }
         canvas.onSingleTap = { [weak coordinator = context.coordinator] point in
             coordinator?.onCanvasTap?(point)
         }
@@ -192,7 +203,7 @@ struct InkCanvas: UIViewRepresentable {
         var lastReloadToken = 0
         var lastStrokeCount = 0
         var lastCommittedDrawing = PKDrawing()
-        private var isUsingTool = false
+        private(set) var isUsingTool = false
 
         #if !targetEnvironment(macCatalyst)
         lazy var palette: PKToolPicker = {
@@ -236,6 +247,14 @@ struct InkCanvas: UIViewRepresentable {
 
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
             isUsingTool = false
+        }
+
+        func performHistoryGesture(_ gesture: CanvasHistoryGesture) {
+            guard !isUsingTool, !isSwitchingLayer else { return }
+            switch gesture {
+            case .undo: controls?.undo()
+            case .redo: controls?.redo()
+            }
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
@@ -592,19 +611,25 @@ final class CanvasTextNoteView: UIView {
         guard configuredNote != note || darkPaper != isDark else { return }
         configuredNote = note
         darkPaper = isDark
-        label.text = note.text.isEmpty ? "Toca para editar" : note.text
+        let textHeight = Self.measureText(of: note, with: label)
         accessibilityLabel = label.text
-        label.font = .systemFont(ofSize: note.fontSize)
         label.textColor = isDark ? .white : .black
         let width = max(Self.minimumWidth, note.width)
         let textWidth = width - Self.padding * 2
-        let textHeight = ceil(label.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
         let newFrame = CGRect(x: note.x, y: note.y + Self.topInset,
                               width: width, height: textHeight + Self.padding * 2)
         if frame != newFrame { frame = newFrame }
         label.frame = CGRect(x: Self.padding, y: Self.padding, width: textWidth, height: textHeight)
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         border.path = UIBezierPath(roundedRect: rect, cornerRadius: 8).cgPath
+    }
+
+    static func measureText(of note: CanvasTextNote, with label: UILabel) -> CGFloat {
+        label.numberOfLines = 0
+        label.text = note.text.isEmpty ? "Toca para editar" : note.text
+        label.font = .systemFont(ofSize: note.fontSize)
+        let textWidth = max(minimumWidth, note.width) - padding * 2
+        return ceil(label.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
     }
 
     override func accessibilityActivate() -> Bool {
@@ -615,10 +640,13 @@ final class CanvasTextNoteView: UIView {
 }
 
 final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
+    private var historyTaps: [UITapGestureRecognizer] = []
     private var singleTapRecognizer: UITapGestureRecognizer?
     private var textNoteTapRecognizer: UITapGestureRecognizer?
 
     var onSingleTap: ((CGPoint) -> Void)?
+    var onHistoryTap: ((CanvasHistoryGesture) -> Void)?
+    var isUsingDrawingTool: (() -> Bool)?
     var textNoteAtPoint: ((CGPoint) -> UUID?)?
     var onTextNoteTap: ((UUID) -> Void)?
     var onViewportLayout: (() -> Void)?
@@ -645,6 +673,23 @@ final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
     }
 
     private func setupGestures() {
+        for action in CanvasHistoryGesture.allCases {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleHistoryTap(_:)))
+            tap.name = "Trazo.historyTap.\(action.rawValue)"
+            tap.numberOfTouchesRequired = action.rawValue
+            tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            tap.delegate = self
+            tap.require(toFail: panGestureRecognizer)
+            if let pinchGestureRecognizer { tap.require(toFail: pinchGestureRecognizer) }
+            addGestureRecognizer(tap)
+            // With finger drawing enabled, reserve a recognized history tap before ink starts.
+            drawingGestureRecognizer.require(toFail: tap)
+            historyTaps.append(tap)
+        }
+        if let undoTap = historyTaps.first, let redoTap = historyTaps.last {
+            undoTap.require(toFail: redoTap)
+        }
+
         let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
         singleTap.numberOfTouchesRequired = 1
         singleTap.numberOfTapsRequired = 1
@@ -657,6 +702,10 @@ final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
         // Finger or pointer taps edit text. The Pencil remains a drawing tool over notes.
         textNoteTap.allowedTouchTypes = [UITouch.TouchType.direct, .indirectPointer].map { NSNumber(value: $0.rawValue) }
         textNoteTap.delegate = self
+        for tap in historyTaps {
+            singleTap.require(toFail: tap)
+            textNoteTap.require(toFail: tap)
+        }
         addGestureRecognizer(textNoteTap)
         drawingGestureRecognizer.require(toFail: textNoteTap)
         textNoteTapRecognizer = textNoteTap
@@ -674,7 +723,27 @@ final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
         }
     }
 
+    @objc private func handleHistoryTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .recognized, canRecognizeHistoryTap,
+              let gesture = CanvasHistoryGesture(rawValue: recognizer.numberOfTouchesRequired) else { return }
+        onHistoryTap?(gesture)
+    }
+
+    private var canRecognizeHistoryTap: Bool {
+        !isDragging && !isDecelerating && !isZooming && isUsingDrawingTool?() != true
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard historyTaps.contains(where: { $0 === gestureRecognizer }) else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        return canRecognizeHistoryTap
+    }
+
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if historyTaps.contains(where: { $0 === gestureRecognizer }) {
+            return touch.type == .direct && canRecognizeHistoryTap
+        }
         guard gestureRecognizer === textNoteTapRecognizer else { return true }
         return !allowsSingleTapCapture && textNoteAtPoint?(touch.location(in: self)) != nil
     }
@@ -710,6 +779,11 @@ final class WritingSurface: PKCanvasView, UIGestureRecognizerDelegate {
         layoutIfNeeded()
         scroll(toOffset: CGPoint(x: min(0, (contentSize.width - bounds.width) / 2),
                                  y: min(0, (contentSize.height - bounds.height) / 2)))
+    }
+
+    func revealPaperBottom(at height: CGFloat) {
+        layoutIfNeeded()
+        scroll(toOffset: CGPoint(x: contentOffset.x, y: height * zoomScale - bounds.height * 0.58))
     }
 
     private func scroll(toOffset offset: CGPoint) {

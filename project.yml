@@ -13,8 +13,8 @@ targets:
         DEVELOPMENT_TEAM: J74L64HS2N
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Trazo
-        MARKETING_VERSION: "0.6.6"
-        CURRENT_PROJECT_VERSION: "20"
+        MARKETING_VERSION: "0.6.10"
+        CURRENT_PROJECT_VERSION: "24"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         "IPHONEOS_DEPLOYMENT_TARGET[sdk=macosx*]": "26.0"

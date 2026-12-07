@@ -421,6 +421,7 @@ private struct NotebookView: View {
     @State private var canvasReload = CanvasReload()
     @State private var showingCanvasSettings = false
     @State private var focusMode = false
+    @State private var pageResize: PageResizeSession?
 
     @StateObject private var controls = CanvasControls()
     @AppStorage("drawWithFinger") private var drawWithFinger = true
@@ -431,13 +432,29 @@ private struct NotebookView: View {
     private var currentPaper: Paper { notebook.paper ?? .white }
     private var currentSettings: PaperSettings { notebook.paperSettings ?? .default }
     private var canvasMode: CanvasLayoutMode { notebook.canvasMode ?? .sheet }
+    private var activePageHeight: CGFloat {
+        pages.first(where: { $0.id == activePageID })?.height ?? CanvasLayout.pageSize.height
+    }
+
+    private struct PageResizeSession {
+        let originalHeight: CGFloat
+        let minimumHeight: CGFloat
+        var height: CGFloat
+    }
 
     private var canvasLayout: CanvasLayout {
         let content = CanvasContent.bounds(drawings: drawings.values, notes: textNotes, media: mediaItems)
         return CanvasLayout(
             mode: canvasMode,
-            contentExtent: content.isNull ? .zero : CGSize(width: max(0, content.maxX), height: max(0, content.maxY))
+            contentExtent: content.isNull ? .zero : CGSize(width: max(0, content.maxX), height: max(0, content.maxY)),
+            pageHeight: activePageHeight
         )
+    }
+
+    private var displayedCanvasLayout: CanvasLayout {
+        var layout = canvasLayout
+        if let pageResize { layout.pageHeight = pageResize.height }
+        return layout
     }
 
     var body: some View {
@@ -484,7 +501,7 @@ private struct NotebookView: View {
                                 viewportZoom = zoom
                             },
                             onCanvasTap: handleCanvasTap,
-                            layout: canvasLayout,
+                            layout: displayedCanvasLayout,
                             reload: canvasReload,
                             textNotes: textNotes,
                             editingTextNoteID: editingTextNoteID,
@@ -611,6 +628,23 @@ private struct NotebookView: View {
                             .padding(14)
                         }
                     }
+                    .allowsHitTesting(pageResize == nil)
+                    .overlay {
+                        if let resize = pageResize {
+                            PageResizeOverlay(
+                                height: Binding(
+                                    get: { pageResize?.height ?? resize.height },
+                                    set: { pageResize?.height = $0 }
+                                ),
+                                minimumHeight: resize.minimumHeight,
+                                viewportOffset: viewportOffset,
+                                zoom: viewportZoom,
+                                onDragEnd: revealResizeHandle,
+                                onCancel: { pageResize = nil },
+                                onConfirm: savePageResize
+                            )
+                        }
+                    }
                 }
             } else if let loadingError {
                 NotebookPlaceholder(title: "No se pudo abrir el cuaderno", icon: "exclamationmark.triangle",
@@ -696,6 +730,7 @@ private struct NotebookView: View {
             )
         }
         .onChange(of: canvasMode) { newMode in
+            pageResize = nil
             alignActivePage(mode: newMode, scroll: true)
         }
         .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItem, matching: .images)
@@ -917,6 +952,7 @@ private struct NotebookView: View {
                         switchToPage(newPage.id)
                     }
                 },
+                onResize: canvasMode == .pages ? beginPageResize : nil,
                 onDuplicate: { pageID in
                     if let copy = store.duplicatePage(pageID, for: notebook.id) {
                         pages = store.pages(for: notebook.id)
@@ -942,6 +978,36 @@ private struct NotebookView: View {
             )
             .trazoAnchoredPopover()
         }
+    }
+
+    private func beginPageResize() {
+        if editingTextNoteID != nil {
+            store.setTextNotes(textNotes, for: notebook.id, pageID: activePageID)
+            editingTextNoteID = nil
+        }
+        let height = activePageHeight
+        let minimum = CanvasContent.minimumPageHeight(drawings: drawings.values, notes: textNotes,
+                                                      media: mediaItems, tapes: studyTapes)
+        pageResize = PageResizeSession(originalHeight: height, minimumHeight: min(height, minimum), height: height)
+        showingPages = false
+        revealResizeHandle()
+    }
+
+    private func revealResizeHandle() {
+        // Give the representable a chance to apply the new paper height before scrolling to it.
+        DispatchQueue.main.async {
+            guard let resize = pageResize, let canvas = controls.canvas as? WritingSurface else { return }
+            canvas.revealPaperBottom(at: resize.height)
+        }
+    }
+
+    private func savePageResize() {
+        guard let resize = pageResize else { return }
+        if resize.height != resize.originalHeight {
+            guard store.resizePage(activePageID, to: resize.height, for: notebook.id) else { return }
+            pages = store.pages(for: notebook.id)
+        }
+        pageResize = nil
     }
 
     @ViewBuilder
@@ -1176,7 +1242,10 @@ private struct NotebookView: View {
         do {
             controls.selectedLassoIndices = []
             store.setActivePage(pageID, for: notebook.id)
-            if activePageID != pageID { editingTextNoteID = nil }
+            if activePageID != pageID {
+                editingTextNoteID = nil
+                pageResize = nil
+            }
             activePageID = pageID
             let state = try store.pageLayerState(for: notebook.id, pageID: pageID)
             layers = state.layers
@@ -1270,12 +1339,13 @@ private struct NotebookView: View {
             if page.id == activePageID { return current }
             let state = try store.pageLayerState(for: notebook.id, pageID: page.id)
             let origin = page.contentOrigin ?? .zero
+            let size = CanvasLayout(mode: .pages, pageHeight: page.height).pagedSize
             return ExportHelper.PageContent(
                 layers: state.layers,
                 drawings: state.drawings,
                 textNotes: page.textNotes,
                 mediaItems: page.mediaItems,
-                region: CGRect(origin: origin, size: CanvasLayout.pageSize)
+                region: CGRect(origin: origin, size: size)
             )
         }
     }
@@ -1304,7 +1374,7 @@ private struct NotebookView: View {
             let region: CGRect
             switch canvasMode {
             case .pages:
-                region = CGRect(origin: .zero, size: CanvasLayout.pageSize)
+                region = CGRect(origin: .zero, size: canvasLayout.pagedSize)
             case .sheet:
                 let extent = canvasLayout.contentExtent
                 region = CGRect(x: 0, y: 0,

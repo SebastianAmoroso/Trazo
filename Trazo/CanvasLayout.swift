@@ -22,7 +22,7 @@ enum CanvasLayoutMode: String, Codable, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .sheet: "La hoja crece hacia abajo mientras escribes. Desliza con dos dedos para seguir."
-        case .pages: "Hojas de tamaño fijo, como un cuaderno. Añade y cambia de página con el botón Páginas."
+        case .pages: "Añade, cambia o extiende las hojas desde el botón Páginas."
         case .infinite: "Espacio libre en todas las direcciones, como una pizarra. Muévete con dos dedos."
         }
     }
@@ -46,12 +46,17 @@ struct CanvasLayout: Equatable {
     var mode: CanvasLayoutMode = .sheet
     /// Bottom-right corner of everything on the page (ink, notes, images), in canvas points.
     var contentExtent: CGSize = .zero
+    var pageHeight = CanvasLayout.pageSize.height
 
     /// A4 proportions at the width the app has always used for a page.
     static let pageSize = CGSize(width: 840, height: 1188)
     static let sheetMinimum = CGSize(width: 840, height: 1200)
     /// Where the infinite canvas keeps its content, leaving this much room above and to the left.
     static let infiniteOrigin = CGPoint(x: 20_000, y: 20_000)
+
+    var pagedSize: CGSize {
+        CGSize(width: Self.pageSize.width, height: pageHeight)
+    }
 
     /// Size of the scrollable area in canvas points (before zoom).
     func contentSize(viewport: CGSize, zoom: CGFloat) -> CGSize {
@@ -64,7 +69,7 @@ struct CanvasLayout: Equatable {
                 height: max(Self.sheetMinimum.height, visible.height, contentExtent.height + visible.height * 0.75)
             )
         case .pages:
-            return Self.pageSize
+            return pagedSize
         case .infinite:
             return CGSize(
                 width: max(Self.infiniteOrigin.x * 2, contentExtent.width + visible.width),
@@ -90,6 +95,28 @@ struct CanvasLayout: Equatable {
 
 /// Everything placed on a page, for sizing the canvas and shifting content between modes.
 enum CanvasContent {
+    @MainActor
+    static func minimumPageHeight(drawings: some Sequence<PKDrawing>, notes: [CanvasTextNote],
+                                  media: [CanvasMediaItem], tapes: [StudyTapeItem]) -> CGFloat {
+        let content = bounds(drawings: drawings, notes: [], media: media)
+        var bottom = CanvasLayout.pageSize.height
+        if !content.isNull && content.maxY.isFinite { bottom = max(bottom, content.maxY) }
+
+        if !notes.isEmpty {
+            let label = UILabel()
+            for note in notes {
+                let textHeight = CanvasTextNoteView.measureText(of: note, with: label)
+                let noteBottom = note.y + CanvasTextNoteView.topInset + textHeight + 2 * CanvasTextNoteView.padding
+                if noteBottom.isFinite { bottom = max(bottom, noteBottom) }
+            }
+        }
+        for tape in tapes {
+            let tapeBottom = tape.y + tape.height
+            if tapeBottom.isFinite { bottom = max(bottom, tapeBottom) }
+        }
+        return ceil(bottom)
+    }
+
     static func bounds(drawings: some Sequence<PKDrawing>, notes: [CanvasTextNote], media: [CanvasMediaItem]) -> CGRect {
         var rect = CGRect.null
         for drawing in drawings where !drawing.strokes.isEmpty {
