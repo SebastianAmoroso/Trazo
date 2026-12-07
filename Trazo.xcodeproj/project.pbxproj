@@ -78,7 +78,7 @@
 		88CE420F9AA9BCF5C41BF4E4 /* BrushLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrushLibrary.swift; sourceTree = "<group>"; };
 		88FA12E405FFCFFB21AD0EAC /* HandwritingSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandwritingSearch.swift; sourceTree = "<group>"; };
 		93B8F773C479E641F26B3F7D /* LayersPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayersPanel.swift; sourceTree = "<group>"; };
-		99267D79C0B8042720AA2FC8 /* Trazo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Trazo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		99267D79C0B8042720AA2FC8 /* Trazo.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Trazo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9F5BBE6DC27674E7808A0EB0 /* TrazoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TrazoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A39DF035D2F4CB8333E59842 /* LassoOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LassoOverlay.swift; sourceTree = "<group>"; };
 		ACE8D2068B8EED6302D73A3B /* ExportHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportHelper.swift; sourceTree = "<group>"; };
@@ -232,6 +232,9 @@
 				TargetAttributes = {
 					499105595A4EFDE11BC8869D = {
 						TestTargetID = D0AD3B1E33E3C986E361D170;
+					};
+					D0AD3B1E33E3C986E361D170 = {
+						DevelopmentTeam = J74L64HS2N;
 					};
 				};
 			};
