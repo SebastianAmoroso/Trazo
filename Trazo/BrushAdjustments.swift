@@ -1,104 +1,225 @@
 import SwiftUI
+import UIKit
 
 /// Floating size/opacity HUD that the user can drag anywhere over the canvas
-/// (by its grip) and collapse into a small button. Position and collapsed
-/// state are remembered between launches.
+/// (by its grip) and collapse into a small button. Position (as a fraction of
+/// the canvas, so it survives rotation) and collapsed state are remembered.
+///
+/// Its touch targets are UIKit views (`HUDTouchHandle`): SwiftUI gestures over
+/// the PencilKit canvas compete with the canvas's own recognizers, which made
+/// taps get lost and the canvas scroll while the HUD was being dragged.
 struct MovableBrushAdjustments: View {
     @ObservedObject var controls: CanvasControls
 
-    @AppStorage("brushHUD.offsetX") private var storedX = 0.0
-    @AppStorage("brushHUD.offsetY") private var storedY = 0.0
+    // -1 means "never moved": use the default spot on the trailing edge.
+    @AppStorage("brushHUD.centerX") private var storedFractionX = -1.0
+    @AppStorage("brushHUD.centerY") private var storedFractionY = -1.0
     @AppStorage("brushHUD.collapsed") private var collapsed = false
 
-    @GestureState private var dragTranslation: CGSize = .zero
-    @State private var hudSize = CGSize(width: 50, height: 260)
+    @State private var dragTranslation: CGSize = .zero
+    @State private var isMoving = false
+    @State private var expandedSize = CGSize(width: 50, height: 300)
 
     private let edgeInset: CGFloat = 10
+    private let collapsedDiameter: CGFloat = 44
+
+    private var currentSize: CGSize {
+        collapsed ? CGSize(width: collapsedDiameter, height: collapsedDiameter) : expandedSize
+    }
 
     var body: some View {
         GeometryReader { geo in
             let container = geo.size
-            let defaultCenter = CGPoint(x: container.width - edgeInset - hudSize.width / 2,
-                                        y: container.height / 2)
-            let center = clampedCenter(
-                CGPoint(x: defaultCenter.x + storedX + dragTranslation.width,
-                        y: defaultCenter.y + storedY + dragTranslation.height),
+            let base = restingCenter(in: container)
+            let center = clamp(
+                CGPoint(x: base.x + dragTranslation.width, y: base.y + dragTranslation.height),
                 in: container
             )
 
-            content(container: container, defaultCenter: defaultCenter)
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear
-                            .onAppear { hudSize = proxy.size }
-                            .onChange(of: proxy.size) { hudSize = $0 }
-                    }
-                }
+            content(container: container)
+                .scaleEffect(isMoving ? 1.04 : 1)
                 .position(center)
-                .animation(.spring(response: 0.3, dampingFraction: 0.85), value: collapsed)
         }
     }
 
     @ViewBuilder
-    private func content(container: CGSize, defaultCenter: CGPoint) -> some View {
+    private func content(container: CGSize) -> some View {
         if collapsed {
             Image(systemName: "slider.vertical.3")
                 .font(.system(size: 15, weight: .semibold))
-                .frame(width: 42, height: 42)
-                .contentShape(Circle())
+                .foregroundStyle(isMoving ? TrazoTheme.accentColor : .primary)
+                .frame(width: collapsedDiameter, height: collapsedDiameter)
                 .trazoGlass(Circle())
-                .onTapGesture { collapsed = false }
-                .gesture(moveGesture(container: container, defaultCenter: defaultCenter, minimumDistance: 6))
+                .overlay { touchHandle(container: container, onTap: expand) }
                 .accessibilityElement()
                 .accessibilityLabel("Mostrar grosor y opacidad")
                 .accessibilityAddTraits(.isButton)
-                .accessibilityAction { collapsed = false }
-                .transition(.scale.combined(with: .opacity))
+                .accessibilityAction { expand() }
         } else {
             BrushAdjustments(
                 controls: controls,
                 grip: AnyView(
                     Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 40, height: 22)
-                        .contentShape(Rectangle())
-                        .gesture(moveGesture(container: container, defaultCenter: defaultCenter, minimumDistance: 0))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(isMoving ? TrazoTheme.accentColor : .secondary)
+                        .frame(width: 44, height: 30)
+                        .overlay { touchHandle(container: container, onTap: nil) }
                         .accessibilityLabel("Mover ajustes del pincel")
                 ),
-                onCollapse: { collapsed = true }
+                collapseButton: AnyView(
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 30)
+                        .overlay { HUDTouchHandle(onTap: collapse, onPan: nil) }
+                        .accessibilityElement()
+                        .accessibilityLabel("Ocultar grosor y opacidad")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { collapse() }
+                )
             )
-            .transition(.scale.combined(with: .opacity))
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { expandedSize = proxy.size }
+                        .onChange(of: proxy.size) { expandedSize = $0 }
+                }
+            }
         }
     }
 
-    private func moveGesture(container: CGSize, defaultCenter: CGPoint, minimumDistance: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: minimumDistance, coordinateSpace: .global)
-            .updating($dragTranslation) { value, state, _ in
-                state = value.translation
+    private func touchHandle(container: CGSize, onTap: (() -> Void)?) -> HUDTouchHandle {
+        HUDTouchHandle(onTap: onTap) { phase, translation in
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            switch phase {
+            case .changed:
+                withTransaction(transaction) {
+                    dragTranslation = translation
+                    isMoving = true
+                }
+            case .ended:
+                let base = restingCenter(in: container)
+                let final = clamp(
+                    CGPoint(x: base.x + translation.width, y: base.y + translation.height),
+                    in: container
+                )
+                withTransaction(transaction) {
+                    if container.width > 0, container.height > 0 {
+                        storedFractionX = Double(final.x / container.width)
+                        storedFractionY = Double(final.y / container.height)
+                    }
+                    dragTranslation = .zero
+                    isMoving = false
+                }
+            case .cancelled:
+                withTransaction(transaction) {
+                    dragTranslation = .zero
+                    isMoving = false
+                }
             }
-            .onEnded { value in
-                let proposed = CGPoint(x: defaultCenter.x + storedX + value.translation.width,
-                                       y: defaultCenter.y + storedY + value.translation.height)
-                let final = clampedCenter(proposed, in: container)
-                storedX = final.x - defaultCenter.x
-                storedY = final.y - defaultCenter.y
-            }
+        }
     }
 
-    private func clampedCenter(_ point: CGPoint, in container: CGSize) -> CGPoint {
-        let halfW = hudSize.width / 2 + 6
-        let halfH = hudSize.height / 2 + 6
-        let x = min(max(point.x, halfW), max(halfW, container.width - halfW))
-        let y = min(max(point.y, halfH), max(halfH, container.height - halfH))
-        return CGPoint(x: x, y: y)
+    private func restingCenter(in container: CGSize) -> CGPoint {
+        let point: CGPoint
+        if storedFractionX >= 0, storedFractionY >= 0 {
+            point = CGPoint(x: storedFractionX * container.width, y: storedFractionY * container.height)
+        } else {
+            point = CGPoint(x: container.width - edgeInset - currentSize.width / 2, y: container.height / 2)
+        }
+        return clamp(point, in: container)
+    }
+
+    private func clamp(_ point: CGPoint, in container: CGSize) -> CGPoint {
+        let halfW = currentSize.width / 2 + 6
+        let halfH = currentSize.height / 2 + 6
+        return CGPoint(
+            x: min(max(point.x, halfW), max(halfW, container.width - halfW)),
+            y: min(max(point.y, halfH), max(halfH, container.height - halfH))
+        )
+    }
+
+    private func expand() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { collapsed = false }
+    }
+
+    private func collapse() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { collapsed = true }
+    }
+}
+
+/// Transparent UIKit touch target with a real tap and/or pan recognizer. Being
+/// the hit-tested view, it owns the touch, so the canvas below never sees it.
+struct HUDTouchHandle: UIViewRepresentable {
+    enum Phase { case changed, ended, cancelled }
+
+    var onTap: (() -> Void)?
+    var onPan: ((Phase, CGSize) -> Void)?
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = true
+
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        view.addGestureRecognizer(pan)
+        context.coordinator.pan = pan
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+        view.addGestureRecognizer(tap)
+        context.coordinator.tap = tap
+
+        update(context.coordinator)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        update(context.coordinator)
+    }
+
+    private func update(_ coordinator: Coordinator) {
+        coordinator.onTap = onTap
+        coordinator.onPan = onPan
+        coordinator.tap?.isEnabled = onTap != nil
+        coordinator.pan?.isEnabled = onPan != nil
+    }
+
+    final class Coordinator: NSObject {
+        var onTap: (() -> Void)?
+        var onPan: ((Phase, CGSize) -> Void)?
+        weak var tap: UITapGestureRecognizer?
+        weak var pan: UIPanGestureRecognizer?
+
+        @objc func handleTap() {
+            onTap?()
+        }
+
+        @objc func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            // Measure in the window: the handle itself moves with the finger.
+            let t = recognizer.translation(in: recognizer.view?.window)
+            let size = CGSize(width: t.x, height: t.y)
+            switch recognizer.state {
+            case .began, .changed:
+                onPan?(.changed, size)
+            case .ended:
+                onPan?(.ended, size)
+            case .cancelled, .failed:
+                onPan?(.cancelled, size)
+            default:
+                break
+            }
+        }
     }
 }
 
 struct BrushAdjustments: View {
     @ObservedObject var controls: CanvasControls
     var grip: AnyView? = nil
-    var onCollapse: (() -> Void)? = nil
+    var collapseButton: AnyView? = nil
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     private var trackHeight: CGFloat {
@@ -139,17 +260,9 @@ struct BrushAdjustments: View {
                 trackHeight: trackHeight
             )
 
-            if let onCollapse {
-                Button(action: onCollapse) {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 34, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.top, -6)
-                .accessibilityLabel("Ocultar grosor y opacidad")
+            if let collapseButton {
+                collapseButton
+                    .padding(.top, -6)
             }
         }
         .padding(.horizontal, 8)
