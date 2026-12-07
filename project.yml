@@ -1,0 +1,41 @@
+name: Trazo
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  Trazo:
+    type: application
+    platform: iOS
+    sources: [Trazo]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.trazo.escritura
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Trazo
+        MARKETING_VERSION: "0.5.3"
+        CURRENT_PROJECT_VERSION: "13"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        "IPHONEOS_DEPLOYMENT_TARGET[sdk=macosx*]": "26.0"
+        SUPPORTS_MACCATALYST: YES
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+  TrazoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [TrazoUITests]
+    dependencies:
+      - target: Trazo
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.trazo.escritura.uitests
+        SWIFT_VERSION: "5.0"
+schemes:
+  Trazo:
+    build:
+      targets:
+        Trazo: all
+    test:
+      targets: [TrazoUITests]

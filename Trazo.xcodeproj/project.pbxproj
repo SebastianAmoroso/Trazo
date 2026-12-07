@@ -1,0 +1,478 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		164F4F1E646D427126F584A1 /* FloatingLibraryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECA82DB7BE39FD414C392134 /* FloatingLibraryPanel.swift */; };
+		19917CE255412D93C8CDEF30 /* BrushAdjustments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 608E366B0D234243307E1066 /* BrushAdjustments.swift */; };
+		235C6C6D9E3E22AB1E49A678 /* NotebookStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D8B1B5C7AF8B4A286759CE5 /* NotebookStore.swift */; };
+		25EC045C898F8115FF37E1DD /* ExportHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE8D2068B8EED6302D73A3B /* ExportHelper.swift */; };
+		2B5907C08F8B13F4D00F5403 /* PaperPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40A485BD1474642C1D065894 /* PaperPickerView.swift */; };
+		31461442D52A6DFFE999689C /* BrushLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88CE420F9AA9BCF5C41BF4E4 /* BrushLibrary.swift */; };
+		343A60338366AB4759161274 /* NotebookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F620D79DB011EFFF08A4D0F6 /* NotebookTests.swift */; };
+		3EDED92229C4A3088295F453 /* BrushPreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49A1B04DE106D90A05573E78 /* BrushPreset.swift */; };
+		56B113F40BD3F4887C4B688B /* DrawingTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DB59F1A3082B929F91E8AEE /* DrawingTools.swift */; };
+		653989FEE6E46494BC22B19D /* ColorPalettePopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2FF8AE800AADDED9EF47D60 /* ColorPalettePopover.swift */; };
+		697058FC61B4F479D9F37CC7 /* LayersPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93B8F773C479E641F26B3F7D /* LayersPanel.swift */; };
+		699480871B941D75DC3BF7C7 /* TrazoGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01BFE53610B2BE58C8279D72 /* TrazoGlass.swift */; };
+		703FC0A467F52C3ABDA10A8D /* PaperTemplate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B73B6357A7C2DA0D74264DE7 /* PaperTemplate.swift */; };
+		A0896EE4245EE8CE922A6712 /* InkCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5B40971E97DC6B8B77DCD8B /* InkCanvas.swift */; };
+		A0F5602FD2C868C3B4D5A19F /* NotebookThumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86C1889831191B51D1B02B13 /* NotebookThumbnail.swift */; };
+		B647882A136A254C86BA9509 /* BrushPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD92276D367886C2653AAC85 /* BrushPanel.swift */; };
+		C4C8BBD8C574AB84B440371F /* NotebookIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 697586124C33A86F779B2A56 /* NotebookIndex.swift */; };
+		D09AC05B9E2B25D4AE8C24F0 /* CanvasTextOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 282F8C6605FB4E2564B836E0 /* CanvasTextOverlay.swift */; };
+		D3DE8CFA424917AB94B5B4D0 /* PaperGuidePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1754AD42BE37138E4A4433E0 /* PaperGuidePicker.swift */; };
+		EF66B34DF12CD2D2B2190BFE /* TrazoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 620C31C0EEFA216A8A90D1CC /* TrazoApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B844A5376221D3F4CC4CE694 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A38CC6F1D9671676970F6DEB /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D0AD3B1E33E3C986E361D170;
+			remoteInfo = Trazo;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		01BFE53610B2BE58C8279D72 /* TrazoGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrazoGlass.swift; sourceTree = "<group>"; };
+		1754AD42BE37138E4A4433E0 /* PaperGuidePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperGuidePicker.swift; sourceTree = "<group>"; };
+		282F8C6605FB4E2564B836E0 /* CanvasTextOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasTextOverlay.swift; sourceTree = "<group>"; };
+		40A485BD1474642C1D065894 /* PaperPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperPickerView.swift; sourceTree = "<group>"; };
+		49A1B04DE106D90A05573E78 /* BrushPreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrushPreset.swift; sourceTree = "<group>"; };
+		5DB59F1A3082B929F91E8AEE /* DrawingTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrawingTools.swift; sourceTree = "<group>"; };
+		608E366B0D234243307E1066 /* BrushAdjustments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrushAdjustments.swift; sourceTree = "<group>"; };
+		620C31C0EEFA216A8A90D1CC /* TrazoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrazoApp.swift; sourceTree = "<group>"; };
+		697586124C33A86F779B2A56 /* NotebookIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookIndex.swift; sourceTree = "<group>"; };
+		7D8B1B5C7AF8B4A286759CE5 /* NotebookStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookStore.swift; sourceTree = "<group>"; };
+		86C1889831191B51D1B02B13 /* NotebookThumbnail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookThumbnail.swift; sourceTree = "<group>"; };
+		88CE420F9AA9BCF5C41BF4E4 /* BrushLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrushLibrary.swift; sourceTree = "<group>"; };
+		93B8F773C479E641F26B3F7D /* LayersPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayersPanel.swift; sourceTree = "<group>"; };
+		99267D79C0B8042720AA2FC8 /* Trazo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Trazo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9F5BBE6DC27674E7808A0EB0 /* TrazoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TrazoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		ACE8D2068B8EED6302D73A3B /* ExportHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportHelper.swift; sourceTree = "<group>"; };
+		AD92276D367886C2653AAC85 /* BrushPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrushPanel.swift; sourceTree = "<group>"; };
+		B5B40971E97DC6B8B77DCD8B /* InkCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkCanvas.swift; sourceTree = "<group>"; };
+		B73B6357A7C2DA0D74264DE7 /* PaperTemplate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperTemplate.swift; sourceTree = "<group>"; };
+		E2FF8AE800AADDED9EF47D60 /* ColorPalettePopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPalettePopover.swift; sourceTree = "<group>"; };
+		ECA82DB7BE39FD414C392134 /* FloatingLibraryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingLibraryPanel.swift; sourceTree = "<group>"; };
+		F620D79DB011EFFF08A4D0F6 /* NotebookTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		4B02389ED1EF97C30E601ED2 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				99267D79C0B8042720AA2FC8 /* Trazo.app */,
+				9F5BBE6DC27674E7808A0EB0 /* TrazoUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D3EEF1AA4375C700F41CBD76 /* Trazo */ = {
+			isa = PBXGroup;
+			children = (
+				608E366B0D234243307E1066 /* BrushAdjustments.swift */,
+				88CE420F9AA9BCF5C41BF4E4 /* BrushLibrary.swift */,
+				AD92276D367886C2653AAC85 /* BrushPanel.swift */,
+				49A1B04DE106D90A05573E78 /* BrushPreset.swift */,
+				282F8C6605FB4E2564B836E0 /* CanvasTextOverlay.swift */,
+				E2FF8AE800AADDED9EF47D60 /* ColorPalettePopover.swift */,
+				5DB59F1A3082B929F91E8AEE /* DrawingTools.swift */,
+				ACE8D2068B8EED6302D73A3B /* ExportHelper.swift */,
+				ECA82DB7BE39FD414C392134 /* FloatingLibraryPanel.swift */,
+				B5B40971E97DC6B8B77DCD8B /* InkCanvas.swift */,
+				93B8F773C479E641F26B3F7D /* LayersPanel.swift */,
+				697586124C33A86F779B2A56 /* NotebookIndex.swift */,
+				7D8B1B5C7AF8B4A286759CE5 /* NotebookStore.swift */,
+				86C1889831191B51D1B02B13 /* NotebookThumbnail.swift */,
+				1754AD42BE37138E4A4433E0 /* PaperGuidePicker.swift */,
+				40A485BD1474642C1D065894 /* PaperPickerView.swift */,
+				B73B6357A7C2DA0D74264DE7 /* PaperTemplate.swift */,
+				620C31C0EEFA216A8A90D1CC /* TrazoApp.swift */,
+				01BFE53610B2BE58C8279D72 /* TrazoGlass.swift */,
+			);
+			path = Trazo;
+			sourceTree = "<group>";
+		};
+		F1B827CD2294CD38CAF78136 /* TrazoUITests */ = {
+			isa = PBXGroup;
+			children = (
+				F620D79DB011EFFF08A4D0F6 /* NotebookTests.swift */,
+			);
+			path = TrazoUITests;
+			sourceTree = "<group>";
+		};
+		FD7F7B206EB3AF6B34988943 = {
+			isa = PBXGroup;
+			children = (
+				D3EEF1AA4375C700F41CBD76 /* Trazo */,
+				F1B827CD2294CD38CAF78136 /* TrazoUITests */,
+				4B02389ED1EF97C30E601ED2 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		499105595A4EFDE11BC8869D /* TrazoUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5602BE5E6C4347D15E09A1C9 /* Build configuration list for PBXNativeTarget "TrazoUITests" */;
+			buildPhases = (
+				7C12F052AD7551B61A27C333 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				62359F8CA376BBF0B3177EA3 /* PBXTargetDependency */,
+			);
+			name = TrazoUITests;
+			packageProductDependencies = (
+			);
+			productName = TrazoUITests;
+			productReference = 9F5BBE6DC27674E7808A0EB0 /* TrazoUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		D0AD3B1E33E3C986E361D170 /* Trazo */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9A7847BF3357D780D02A5088 /* Build configuration list for PBXNativeTarget "Trazo" */;
+			buildPhases = (
+				78FB0314FC3AF31B5E298D4F /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Trazo;
+			packageProductDependencies = (
+			);
+			productName = Trazo;
+			productReference = 99267D79C0B8042720AA2FC8 /* Trazo.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A38CC6F1D9671676970F6DEB /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					499105595A4EFDE11BC8869D = {
+						TestTargetID = D0AD3B1E33E3C986E361D170;
+					};
+				};
+			};
+			buildConfigurationList = 57A77BA349EDD173D7A0128B /* Build configuration list for PBXProject "Trazo" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = FD7F7B206EB3AF6B34988943;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4B02389ED1EF97C30E601ED2 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D0AD3B1E33E3C986E361D170 /* Trazo */,
+				499105595A4EFDE11BC8869D /* TrazoUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		78FB0314FC3AF31B5E298D4F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				19917CE255412D93C8CDEF30 /* BrushAdjustments.swift in Sources */,
+				31461442D52A6DFFE999689C /* BrushLibrary.swift in Sources */,
+				B647882A136A254C86BA9509 /* BrushPanel.swift in Sources */,
+				3EDED92229C4A3088295F453 /* BrushPreset.swift in Sources */,
+				D09AC05B9E2B25D4AE8C24F0 /* CanvasTextOverlay.swift in Sources */,
+				653989FEE6E46494BC22B19D /* ColorPalettePopover.swift in Sources */,
+				56B113F40BD3F4887C4B688B /* DrawingTools.swift in Sources */,
+				25EC045C898F8115FF37E1DD /* ExportHelper.swift in Sources */,
+				164F4F1E646D427126F584A1 /* FloatingLibraryPanel.swift in Sources */,
+				A0896EE4245EE8CE922A6712 /* InkCanvas.swift in Sources */,
+				697058FC61B4F479D9F37CC7 /* LayersPanel.swift in Sources */,
+				C4C8BBD8C574AB84B440371F /* NotebookIndex.swift in Sources */,
+				235C6C6D9E3E22AB1E49A678 /* NotebookStore.swift in Sources */,
+				A0F5602FD2C868C3B4D5A19F /* NotebookThumbnail.swift in Sources */,
+				D3DE8CFA424917AB94B5B4D0 /* PaperGuidePicker.swift in Sources */,
+				2B5907C08F8B13F4D00F5403 /* PaperPickerView.swift in Sources */,
+				703FC0A467F52C3ABDA10A8D /* PaperTemplate.swift in Sources */,
+				EF66B34DF12CD2D2B2190BFE /* TrazoApp.swift in Sources */,
+				699480871B941D75DC3BF7C7 /* TrazoGlass.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7C12F052AD7551B61A27C333 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				343A60338366AB4759161274 /* NotebookTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		62359F8CA376BBF0B3177EA3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D0AD3B1E33E3C986E361D170 /* Trazo */;
+			targetProxy = B844A5376221D3F4CC4CE694 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		2D19E9C55CCA2F57FAB18301 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 13;
+				DEVELOPMENT_TEAM = J74L64HS2N;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Trazo;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=macosx*]" = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.5.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.trazo.escritura;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		2ECB7C78D1293BEA0A2FBF81 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		3554F964864E954B28AE87E1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		4027F83612FDF35E23266DC0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.trazo.escritura.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Trazo;
+			};
+			name = Release;
+		};
+		57600D4C40E3C0DE57337913 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.trazo.escritura.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Trazo;
+			};
+			name = Debug;
+		};
+		7A72177A55E15C9A95681C59 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 13;
+				DEVELOPMENT_TEAM = J74L64HS2N;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Trazo;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=macosx*]" = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.5.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.trazo.escritura;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		5602BE5E6C4347D15E09A1C9 /* Build configuration list for PBXNativeTarget "TrazoUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				57600D4C40E3C0DE57337913 /* Debug */,
+				4027F83612FDF35E23266DC0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		57A77BA349EDD173D7A0128B /* Build configuration list for PBXProject "Trazo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2ECB7C78D1293BEA0A2FBF81 /* Debug */,
+				3554F964864E954B28AE87E1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		9A7847BF3357D780D02A5088 /* Build configuration list for PBXNativeTarget "Trazo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A72177A55E15C9A95681C59 /* Debug */,
+				2D19E9C55CCA2F57FAB18301 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A38CC6F1D9671676970F6DEB /* Project object */;
+}

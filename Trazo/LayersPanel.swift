@@ -1,0 +1,254 @@
+import SwiftUI
+import PencilKit
+
+struct LayersPanel: View {
+    @Binding var layers: [CanvasLayer]
+    @Binding var drawings: [UUID: PKDrawing]
+    @Binding var activeLayerID: UUID
+    let paper: Paper
+    let onCommit: () -> Void
+    let onClearLayer: (UUID) -> Void
+    let onClose: () -> Void
+
+    @State private var renamingLayerID: UUID?
+    @State private var draftName = ""
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("Capas")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    addLayer()
+                } label: {
+                    Label("Nueva capa", systemImage: "plus")
+                        .labelStyle(.iconOnly)
+                }
+                .accessibilityLabel("Nueva capa")
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 4)
+
+            if layers.count <= 4 {
+                layersList
+            } else {
+                ScrollView {
+                    layersList
+                }
+                .frame(height: 250)
+            }
+
+            if let activeIndex = layers.firstIndex(where: { $0.id == activeLayerID }) {
+                Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Opacidad de \(layers[activeIndex].name)")
+                            .font(.caption.weight(.medium))
+                        Spacer()
+                        Text("\(Int(layers[activeIndex].opacity * 100))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: {
+                                guard let idx = layers.firstIndex(where: { $0.id == activeLayerID }) else { return 1.0 }
+                                return layers[idx].opacity
+                            },
+                            set: { val in
+                                guard let idx = layers.firstIndex(where: { $0.id == activeLayerID }) else { return }
+                                layers[idx].opacity = val
+                                onCommit()
+                            }
+                        ),
+                        in: 0.05...1.0
+                    )
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(14)
+        .frame(minWidth: 280, idealWidth: 310, maxWidth: 330)
+        .alert("Renombrar capa", isPresented: Binding(
+            get: { renamingLayerID != nil },
+            set: { if !$0 { renamingLayerID = nil } }
+        )) {
+            TextField("Nombre de la capa", text: $draftName)
+            Button("Cancelar", role: .cancel) { renamingLayerID = nil }
+            Button("Guardar") {
+                if let id = renamingLayerID,
+                   let idx = layers.firstIndex(where: { $0.id == id }) {
+                    let trimmed = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        layers[idx].name = trimmed
+                        onCommit()
+                    }
+                }
+                renamingLayerID = nil
+            }
+        }
+    }
+
+    private var layersList: some View {
+        VStack(spacing: 6) {
+            ForEach(layers) { layer in
+                layerRow(layer: layer)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func layerRow(layer: CanvasLayer) -> some View {
+        let isActive = layer.id == activeLayerID
+        let index = layers.firstIndex(where: { $0.id == layer.id }) ?? 0
+        HStack(spacing: 8) {
+            // Thumbnail
+            LayerThumbnail(drawing: drawings[layer.id] ?? PKDrawing(), paper: paper)
+                .frame(width: 44, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color.gray.opacity(0.35), lineWidth: 1)
+                }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(layer.name)
+                    .font(.subheadline.weight(isActive ? .semibold : .regular))
+                    .lineLimit(1)
+                Text("\(Int(layer.opacity * 100))%")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button {
+                if let idx = layers.firstIndex(where: { $0.id == layer.id }) {
+                    layers[idx].isVisible.toggle()
+                    onCommit()
+                }
+            } label: {
+                Image(systemName: layer.isVisible ? "eye" : "eye.slash")
+                    .foregroundStyle(layer.isVisible ? .primary : .secondary)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(layer.isVisible ? "Ocultar capa" : "Mostrar capa")
+
+            Menu {
+                Button {
+                    draftName = layer.name
+                    renamingLayerID = layer.id
+                } label: {
+                    Label("Renombrar", systemImage: "pencil")
+                }
+                Button {
+                    if let idx = layers.firstIndex(where: { $0.id == layer.id }) {
+                        duplicateLayer(at: idx)
+                    }
+                } label: {
+                    Label("Duplicar", systemImage: "plus.square.on.square")
+                }
+                if index > 0 {
+                    Button {
+                        if let idx = layers.firstIndex(where: { $0.id == layer.id }), idx > 0 {
+                            layers.swapAt(idx, idx - 1)
+                            onCommit()
+                        }
+                    } label: {
+                        Label("Subir capa", systemImage: "arrow.up")
+                    }
+                }
+                if index < layers.count - 1 {
+                    Button {
+                        if let idx = layers.firstIndex(where: { $0.id == layer.id }), idx < layers.count - 1 {
+                            layers.swapAt(idx, idx + 1)
+                            onCommit()
+                        }
+                    } label: {
+                        Label("Bajar capa", systemImage: "arrow.down")
+                    }
+                }
+                Button(role: .destructive) {
+                    onClearLayer(layer.id)
+                } label: {
+                    Label("Limpiar capa", systemImage: "eraser")
+                }
+                if layers.count > 1 {
+                    Button(role: .destructive) {
+                        if let idx = layers.firstIndex(where: { $0.id == layer.id }) {
+                            deleteLayer(at: idx)
+                        }
+                    } label: {
+                        Label("Eliminar capa", systemImage: "trash")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+            }
+            .accessibilityLabel("Opciones de \(layer.name)")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(isActive ? TrazoTheme.accentColor.opacity(0.14) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(isActive ? TrazoTheme.accentColor : .clear, lineWidth: 1.5)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            activeLayerID = layer.id
+        }
+    }
+
+    private func addLayer() {
+        let newLayer = CanvasLayer(name: "Capa \(layers.count + 1)")
+        layers.insert(newLayer, at: 0)
+        drawings[newLayer.id] = PKDrawing()
+        activeLayerID = newLayer.id
+        onCommit()
+    }
+
+    private func duplicateLayer(at index: Int) {
+        guard layers.indices.contains(index) else { return }
+        let source = layers[index]
+        let copy = CanvasLayer(name: "\(source.name) copia", isVisible: source.isVisible, opacity: source.opacity)
+        layers.insert(copy, at: index)
+        drawings[copy.id] = drawings[source.id] ?? PKDrawing()
+        activeLayerID = copy.id
+        onCommit()
+    }
+
+    private func deleteLayer(at index: Int) {
+        guard layers.count > 1, layers.indices.contains(index) else { return }
+        let removed = layers.remove(at: index)
+        drawings[removed.id] = nil
+        if activeLayerID == removed.id {
+            activeLayerID = layers[min(index, layers.count - 1)].id
+        }
+        onCommit()
+    }
+}
+
+private struct LayerThumbnail: View {
+    let drawing: PKDrawing
+    let paper: Paper
+
+    var body: some View {
+        ZStack {
+            Color(uiColor: paper.color)
+            if !drawing.strokes.isEmpty {
+                Image(uiImage: drawing.image(from: CGRect(x: 0, y: 0, width: 840, height: 1200), scale: 0.25))
+                    .resizable()
+                    .scaledToFit()
+            }
+        }
+    }
+}
